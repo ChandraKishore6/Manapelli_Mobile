@@ -7,7 +7,9 @@ import {
   Modal,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -19,8 +21,20 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import { SupportModal } from '../components/support-modal';
+import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
+import { ExtendedBiodataEditor, RichSiblingsEditor } from '../components/BiodataFormComponents';
 import { HEIGHT_OPTIONS, POPULAR_CURRENCIES, formatSalary, getCurrencySymbol } from '../lib/formatters';
 import { uploadImageToBucket } from '../lib/image-upload';
+import {
+  EMPTY_EXTENDED_BIODATA,
+  extendedBiodataToDbPayload,
+  extractExtendedBiodata,
+  formatDisplayTime,
+  formatSiblingDisplay,
+  normalizeSiblings,
+  type ExtendedBiodataValues,
+  type SiblingItem,
+} from '../lib/profile-constants';
 
 const STORAGE_URL = 'https://npvmvqminzgbuxibonta.supabase.co/storage/v1/object/public/profile-images/';
 
@@ -38,6 +52,8 @@ export default function MyProfileScreen() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   // Form edit states
+  const [phone, setPhone] = useState('');
+  const [allowCrossBureau, setAllowCrossBureau] = useState(true);
   const [currentPlace, setCurrentPlace] = useState('');
   const [nativePlace, setNativePlace] = useState('');
   const [occupation, setOccupation] = useState('');
@@ -49,8 +65,9 @@ export default function MyProfileScreen() {
   const [motherName, setMotherName] = useState('');
   const [motherOccupation, setMotherOccupation] = useState('');
   const [siblingsCount, setSiblingsCount] = useState(0);
-  const [siblings, setSiblings] = useState<{ name: string; occupation: string }[]>([]);
+  const [siblings, setSiblings] = useState<SiblingItem[]>([]);
   const [partnerPreferences, setPartnerPreferences] = useState('');
+  const [extended, setExtended] = useState<ExtendedBiodataValues>(EMPTY_EXTENDED_BIODATA);
 
   const [showHeightModal, setShowHeightModal] = useState(false);
   const [showCurrencyModal, setShowCurrencyModal] = useState(false);
@@ -97,31 +114,10 @@ export default function MyProfileScreen() {
     }
   }, [profile?.id]);
 
-  const handleSiblingsCountChange = (count: number) => {
-    setSiblingsCount(count);
-    setSiblings((prev) => {
-      const next = [...prev];
-      if (count > next.length) {
-        for (let i = next.length; i < count; i++) {
-          next.push({ name: '', occupation: '' });
-        }
-      } else {
-        next.splice(count);
-      }
-      return next;
-    });
-  };
-
-  const handleSiblingFieldChange = (index: number, field: 'name' | 'occupation', value: string) => {
-    setSiblings((prev) => {
-      const next = [...prev];
-      next[index] = { ...next[index], [field]: value };
-      return next;
-    });
-  };
-
   const handleStartEditing = () => {
     if (!profile) return;
+    setPhone(profile.phone || '');
+    setAllowCrossBureau(profile.allow_cross_bureau !== false);
     setCurrentPlace(profile.current_place || '');
     setNativePlace(profile.native_place || '');
     setOccupation(profile.occupation || '');
@@ -132,13 +128,11 @@ export default function MyProfileScreen() {
     setFatherOccupation(profile.father_occupation || '');
     setMotherName(profile.mother_name || '');
     setMotherOccupation(profile.mother_occupation || '');
-    setSiblingsCount(profile.siblings_count || 0);
-    setSiblings(
-      Array.isArray(profile.siblings)
-        ? profile.siblings.map((s) => ({ name: s?.name || '', occupation: s?.occupation || '' }))
-        : []
-    );
+    const normalized = normalizeSiblings(profile.siblings);
+    setSiblingsCount(profile.siblings_count ?? normalized.length);
+    setSiblings(normalized);
     setPartnerPreferences(profile.partner_preferences || '');
+    setExtended(extractExtendedBiodata(profile));
     setIsEditing(true);
   };
 
@@ -146,22 +140,28 @@ export default function MyProfileScreen() {
     if (!profile) return;
     setUpdating(true);
     try {
+      const cleanSiblings = siblings.filter(
+        (s) => s.name?.trim() || s.occupation?.trim() || s.gender || s.relation,
+      );
       const { error } = await supabase
         .from('profiles')
         .update({
-          current_place: currentPlace || null,
-          native_place: nativePlace || null,
-          occupation: occupation || null,
+          phone: phone.trim() || null,
+          allow_cross_bureau: allowCrossBureau,
+          current_place: currentPlace.trim() || null,
+          native_place: nativePlace.trim() || null,
+          occupation: occupation.trim() || null,
           salary: salary ? Number(salary) : null,
           salary_currency: salaryCurrency || 'INR',
           height: height || null,
-          father_name: fatherName || null,
-          father_occupation: fatherOccupation || null,
-          mother_name: motherName || null,
-          mother_occupation: motherOccupation || null,
-          siblings_count: siblingsCount,
-          siblings: siblings,
-          partner_preferences: partnerPreferences || null,
+          father_name: fatherName.trim() || null,
+          father_occupation: fatherOccupation.trim() || null,
+          mother_name: motherName.trim() || null,
+          mother_occupation: motherOccupation.trim() || null,
+          siblings_count: cleanSiblings.length || siblingsCount,
+          siblings: cleanSiblings,
+          partner_preferences: partnerPreferences.trim() || null,
+          ...extendedBiodataToDbPayload(extended),
         })
         .eq('id', profile.id);
 
@@ -177,6 +177,24 @@ export default function MyProfileScreen() {
       Alert.alert('Error', 'An unexpected error occurred. Please try again.');
     } finally {
       setUpdating(false);
+    }
+  };
+
+  const handleShareOwnProfile = async () => {
+    if (!profile) return;
+    const shareUrl = `https://manapelli.in/p/${profile.id}`;
+    const summaryParts = [
+      profile.full_name,
+      profile.dob ? `${calculateAge(profile.dob)} yrs` : '',
+      profile.education || '',
+      profile.occupation || '',
+      profile.current_place || '',
+    ].filter(Boolean);
+    const message = `Namaskaram! View my ManaPelli matrimony profile:\n${summaryParts.join(' • ')}\n\n${shareUrl}`;
+    try {
+      await Share.share({ message, url: shareUrl });
+    } catch (err: any) {
+      Alert.alert('Share Error', err?.message || 'Unable to share profile right now.');
     }
   };
 
@@ -468,9 +486,17 @@ export default function MyProfileScreen() {
             <Text style={styles.communityTag}>🌿 {profile.community || 'Community'}</Text>
 
             {!isEditing && (
-              <TouchableOpacity style={styles.editBtn} onPress={handleStartEditing}>
-                <Text style={styles.editBtnText}>Edit Biodata</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                <TouchableOpacity style={[styles.editBtn, { marginTop: 0 }]} onPress={handleStartEditing}>
+                  <Text style={styles.editBtnText}>Edit Biodata</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.editBtn, { marginTop: 0, backgroundColor: '#25D366', borderColor: '#25D366' }]}
+                  onPress={handleShareOwnProfile}
+                >
+                  <Text style={[styles.editBtnText, { color: '#FFFFFF' }]}>Share Profile</Text>
+                </TouchableOpacity>
+              </View>
             )}
           </View>
 
@@ -482,6 +508,31 @@ export default function MyProfileScreen() {
 
             {isEditing ? (
               <View style={styles.editForm}>
+                <Text style={styles.editLabel}>Phone Number</Text>
+                <TextInput
+                  style={styles.editInput}
+                  value={phone}
+                  onChangeText={setPhone}
+                  placeholder="+91 XXXXX XXXXX"
+                  placeholderTextColor="#999"
+                  keyboardType="phone-pad"
+                />
+
+                <View style={styles.shareToggleBox}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.shareToggleTitle}>Partner Bureau Sharing</Text>
+                    <Text style={styles.shareToggleSub}>
+                      Allow verified members from trusted partner bureaus in your community to view your profile.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={allowCrossBureau}
+                    onValueChange={setAllowCrossBureau}
+                    trackColor={{ false: '#DFD6CE', true: '#D9A7B3' }}
+                    thumbColor={allowCrossBureau ? '#8B1E3F' : '#F4F3F4'}
+                  />
+                </View>
+
                 <Text style={styles.editLabel}>Height</Text>
                 <TouchableOpacity
                   style={styles.selectBtn}
@@ -493,22 +544,18 @@ export default function MyProfileScreen() {
                   <Text style={styles.selectChevron}>▼</Text>
                 </TouchableOpacity>
 
-                <Text style={styles.editLabel}>Current City / Location *</Text>
-                <TextInput
-                  style={styles.editInput}
+                <CityAutocompleteInput
+                  label="Current City / Location *"
                   value={currentPlace}
                   onChangeText={setCurrentPlace}
                   placeholder="e.g. Sydney, Hyderabad"
-                  placeholderTextColor="#999"
                 />
 
-                <Text style={styles.editLabel}>Native Place (Hometown)</Text>
-                <TextInput
-                  style={styles.editInput}
+                <CityAutocompleteInput
+                  label="Native Place (Hometown)"
                   value={nativePlace}
                   onChangeText={setNativePlace}
                   placeholder="e.g. Karimnagar"
-                  placeholderTextColor="#999"
                 />
 
                 <Text style={styles.editLabel}>Occupation *</Text>
@@ -580,50 +627,20 @@ export default function MyProfileScreen() {
                   placeholderTextColor="#999"
                 />
 
-                <Text style={styles.editLabel}>Number of Siblings</Text>
-                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-                  {[0, 1, 2, 3, 4, 5].map((cnt) => (
-                    <TouchableOpacity
-                      key={cnt}
-                      onPress={() => handleSiblingsCountChange(cnt)}
-                      style={[
-                        styles.siblingCountChip,
-                        siblingsCount === cnt && styles.siblingCountChipActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.siblingCountChipText,
-                          siblingsCount === cnt && styles.siblingCountChipTextActive,
-                        ]}
-                      >
-                        {cnt}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                <RichSiblingsEditor
+                  siblings={siblings}
+                  onChange={(next) => {
+                    setSiblings(next);
+                    setSiblingsCount(next.length);
+                  }}
+                />
 
-                {siblings.map((sib, index) => (
-                  <View key={index} style={styles.siblingBox}>
-                    <Text style={styles.siblingTitle}>Sibling #{index + 1}</Text>
-                    <TextInput
-                      style={styles.editInput}
-                      value={sib.name}
-                      onChangeText={(val) => handleSiblingFieldChange(index, 'name', val)}
-                      placeholder="Sibling Name"
-                      placeholderTextColor="#999"
-                    />
-                    <TextInput
-                      style={styles.editInput}
-                      value={sib.occupation}
-                      onChangeText={(val) => handleSiblingFieldChange(index, 'occupation', val)}
-                      placeholder="Sibling Occupation"
-                      placeholderTextColor="#999"
-                    />
-                  </View>
-                ))}
+                <ExtendedBiodataEditor
+                  values={extended}
+                  onChange={(patch) => setExtended((prev) => ({ ...prev, ...patch }))}
+                />
 
-                <Text style={styles.editLabel}>Partner Preferences</Text>
+                <Text style={[styles.editLabel, { marginTop: 12 }]}>Partner Preferences</Text>
                 <TextInput
                   style={[styles.editInput, styles.editTextArea]}
                   value={partnerPreferences}
@@ -657,40 +674,75 @@ export default function MyProfileScreen() {
               </View>
             ) : (
               <View>
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Email</Text>
-                  <Text style={styles.detailValue}>{profile.email || 'Not specified'}</Text>
-                </View>
-
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Phone</Text>
-                  <Text style={styles.detailValue}>{profile.phone || 'Not specified'}</Text>
-                </View>
+                {!!profile.about_me && (
+                  <View style={[styles.prefBlock, { marginTop: 0, marginBottom: 14 }]}>
+                    <Text style={styles.detailLabel}>About Me</Text>
+                    <Text style={styles.prefText}>{profile.about_me}</Text>
+                  </View>
+                )}
 
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Date of Birth</Text>
                   <Text style={styles.detailValue}>{formatDate(profile.dob)}</Text>
                 </View>
-
+                {!!profile.time_of_birth && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Time of Birth</Text>
+                    <Text style={styles.detailValue}>{formatDisplayTime(profile.time_of_birth)}</Text>
+                  </View>
+                )}
+                {!!profile.place_of_birth && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Place of Birth</Text>
+                    <Text style={styles.detailValue}>{profile.place_of_birth}</Text>
+                  </View>
+                )}
+                {!!profile.marital_status && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Marital Status</Text>
+                    <Text style={styles.detailValue}>{profile.marital_status}</Text>
+                  </View>
+                )}
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Height</Text>
                   <Text style={styles.detailValue}>{profile.height || 'Not specified'}</Text>
                 </View>
-
+                {!!profile.complexion && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Complexion</Text>
+                    <Text style={styles.detailValue}>{profile.complexion}</Text>
+                  </View>
+                )}
+                {!!profile.blood_group && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Blood Group</Text>
+                    <Text style={styles.detailValue}>{profile.blood_group}</Text>
+                  </View>
+                )}
+                {!!profile.diet && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Diet</Text>
+                    <Text style={styles.detailValue}>{profile.diet}</Text>
+                  </View>
+                )}
+                {!!profile.languages && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Languages</Text>
+                    <Text style={styles.detailValue}>{profile.languages}</Text>
+                  </View>
+                )}
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Lives In</Text>
                   <Text style={styles.detailValue}>{profile.current_place || 'Not specified'}</Text>
                 </View>
-
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Native Place</Text>
                   <Text style={styles.detailValue}>{profile.native_place || 'Not specified'}</Text>
                 </View>
-
                 <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Annual Income</Text>
-                  <Text style={styles.detailValue}>
-                    {formatSalary(profile.salary, profile.salary_currency)}
+                  <Text style={styles.detailLabel}>Partner Bureau Sharing</Text>
+                  <Text style={[styles.detailValue, { color: profile.allow_cross_bureau !== false ? '#2E7D32' : '#998E90' }]}>
+                    {profile.allow_cross_bureau !== false ? 'Enabled' : 'Own Bureau Only'}
                   </Text>
                 </View>
 
@@ -704,10 +756,95 @@ export default function MyProfileScreen() {
             )}
           </View>
 
+          {/* Education & Career View Section */}
+          {!isEditing && (
+            <View style={styles.detailsSection}>
+              <Text style={styles.sectionTitle}>Education & Career</Text>
+              {!!profile.education && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Education</Text>
+                  <Text style={styles.detailValue}>{profile.education}</Text>
+                </View>
+              )}
+              {!!profile.college && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>College / University</Text>
+                  <Text style={styles.detailValue}>{profile.college}</Text>
+                </View>
+              )}
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Occupation</Text>
+                <Text style={styles.detailValue}>{profile.occupation || 'Not specified'}</Text>
+              </View>
+              {!!profile.employer && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Employer / Company</Text>
+                  <Text style={styles.detailValue}>{profile.employer}</Text>
+                </View>
+              )}
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Annual Income</Text>
+                <Text style={styles.detailValue}>
+                  {formatSalary(profile.salary, profile.salary_currency)}
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {/* Horoscope & Astrology View Section (conditional) */}
+          {!isEditing &&
+            Boolean(profile.religion || profile.gotra || profile.rashi || profile.nakshatra || profile.manglik) && (
+              <View style={styles.detailsSection}>
+                <Text style={styles.sectionTitle}>Horoscope & Astrology</Text>
+                {!!profile.religion && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Religion</Text>
+                    <Text style={styles.detailValue}>{profile.religion}</Text>
+                  </View>
+                )}
+                {!!profile.gotra && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Gotra / Gotram</Text>
+                    <Text style={styles.detailValue}>{profile.gotra}</Text>
+                  </View>
+                )}
+                {!!profile.rashi && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Rashi</Text>
+                    <Text style={styles.detailValue}>{profile.rashi}</Text>
+                  </View>
+                )}
+                {!!profile.nakshatra && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Nakshatra</Text>
+                    <Text style={styles.detailValue}>{profile.nakshatra}</Text>
+                  </View>
+                )}
+                {!!profile.manglik && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Manglik</Text>
+                    <Text style={styles.detailValue}>{profile.manglik}</Text>
+                  </View>
+                )}
+              </View>
+            )}
+
           {/* Family Details View Section */}
           {!isEditing && (
             <View style={styles.detailsSection}>
               <Text style={styles.sectionTitle}>Family Details</Text>
+              {!!profile.family_values && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Family Values</Text>
+                  <Text style={styles.detailValue}>{profile.family_values}</Text>
+                </View>
+              )}
+              {!!profile.family_status && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Family Status</Text>
+                  <Text style={styles.detailValue}>{profile.family_status}</Text>
+                </View>
+              )}
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Father's Name</Text>
                 <Text style={styles.detailValue}>{profile.father_name || '—'}</Text>
@@ -724,19 +861,57 @@ export default function MyProfileScreen() {
                 <Text style={styles.detailLabel}>Mother's Occupation</Text>
                 <Text style={styles.detailValue}>{profile.mother_occupation || '—'}</Text>
               </View>
+              {!!profile.brothers && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Brothers</Text>
+                  <Text style={styles.detailValue}>{profile.brothers}</Text>
+                </View>
+              )}
+              {!!profile.sisters && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Sisters</Text>
+                  <Text style={styles.detailValue}>{profile.sisters}</Text>
+                </View>
+              )}
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Siblings</Text>
                 <Text style={styles.detailValue}>{profile.siblings_count ?? 0}</Text>
               </View>
-              {profile.siblings && profile.siblings.length > 0 && (
+              {Array.isArray(profile.siblings) && profile.siblings.length > 0 && (
                 <View style={{ marginTop: 8 }}>
-                  {profile.siblings.map((sib, i) => (
+                  {normalizeSiblings(profile.siblings).map((sib, i) => (
                     <View key={i} style={styles.siblingViewCard}>
                       <Text style={styles.siblingViewTitle}>Sibling {i + 1}</Text>
-                      <Text style={styles.siblingViewText}>Name: {sib.name || '—'}</Text>
-                      <Text style={styles.siblingViewText}>Occupation: {sib.occupation || '—'}</Text>
+                      <Text style={styles.siblingViewText}>{formatSiblingDisplay(sib)}</Text>
                     </View>
                   ))}
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* Contact & Address View Section */}
+          {!isEditing && (
+            <View style={styles.detailsSection}>
+              <Text style={styles.sectionTitle}>Contact Details</Text>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Email</Text>
+                <Text style={styles.detailValue}>{profile.email || 'Not specified'}</Text>
+              </View>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Phone</Text>
+                <Text style={styles.detailValue}>{profile.phone || 'Not specified'}</Text>
+              </View>
+              {!!profile.contact_person && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Contact Person</Text>
+                  <Text style={styles.detailValue}>{profile.contact_person}</Text>
+                </View>
+              )}
+              {!!profile.address && (
+                <View style={styles.prefBlock}>
+                  <Text style={styles.detailLabel}>Residential Address</Text>
+                  <Text style={styles.prefText}>{profile.address}</Text>
                 </View>
               )}
             </View>
@@ -1082,6 +1257,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#2C1B1F',
     fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'right',
+    paddingLeft: 12,
   },
   prefBlock: {
     marginTop: 16,
@@ -1369,5 +1547,26 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#8B1E3F',
     fontWeight: 'bold',
+  },
+  shareToggleBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FAF5EE',
+    borderWidth: 1,
+    borderColor: '#EFEAE2',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+  },
+  shareToggleTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#2C1B1F',
+  },
+  shareToggleSub: {
+    fontSize: 11,
+    color: '#706064',
+    marginTop: 2,
+    lineHeight: 15,
   },
 });

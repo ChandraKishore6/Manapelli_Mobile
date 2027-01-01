@@ -21,6 +21,7 @@ import { ProfileGalleryModal } from '../../components/profile-gallery-modal';
 import { maskPhoneNumber, maskEmail } from '../../lib/contactMask';
 import { triggerInterestNotification, triggerInterestAcceptedNotification } from '../../lib/notifications';
 import { formatSalary } from '../../lib/formatters';
+import { formatDisplayTime, formatSiblingDisplay, type SiblingItem } from '../../lib/profile-constants';
 
 interface ProfileDetail {
   id: string;
@@ -28,10 +29,14 @@ interface ProfileDetail {
   dob: string;
   gender: string;
   height: string | null;
+  education?: string | null;
+  college?: string | null;
   occupation: string | null;
+  employer?: string | null;
   current_place: string | null;
   native_place: string | null;
   community: string | null;
+  community_other?: string | null;
   salary: number | null;
   salary_currency: string;
   father_name: string | null;
@@ -39,7 +44,26 @@ interface ProfileDetail {
   mother_name: string | null;
   mother_occupation: string | null;
   siblings_count: number | null;
-  siblings: Array<{ name: string; occupation: string }> | null;
+  siblings: SiblingItem[] | null;
+  brothers?: string | null;
+  sisters?: string | null;
+  family_values?: string | null;
+  family_status?: string | null;
+  time_of_birth?: string | null;
+  place_of_birth?: string | null;
+  marital_status?: string | null;
+  complexion?: string | null;
+  blood_group?: string | null;
+  diet?: string | null;
+  languages?: string | null;
+  about_me?: string | null;
+  religion?: string | null;
+  gotra?: string | null;
+  rashi?: string | null;
+  nakshatra?: string | null;
+  manglik?: string | null;
+  contact_person?: string | null;
+  address?: string | null;
   partner_preferences: string | null;
   email: string | null;
   phone: string | null;
@@ -60,14 +84,17 @@ const STORAGE_URL = 'https://npvmvqminzgbuxibonta.supabase.co/storage/v1/object/
 interface ProfileDetailScreenProps {
   id?: string;
   onBack?: () => void;
+  onOpenChat?: (peerProfileId: string) => void;
 }
 
-export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: ProfileDetailScreenProps) {
+export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, onOpenChat }: ProfileDetailScreenProps) {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
   const id = propId || (params.id as string);
   const router = useRouter();
   const handleBack = propOnBack || (() => router.back());
+  const handleOpenChat = (peerId: string) =>
+    onOpenChat ? onOpenChat(peerId) : router.push(`/chat/${peerId}` as any);
   
   const scrollViewRef = useRef<ScrollView>(null);
   const [profile, setProfile] = useState<ProfileDetail | null>(null);
@@ -89,9 +116,9 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
     if (!id) return;
     setLoading(true);
     try {
-      // 1. Fetch profile details via RPC function to comply with RLS policy
+      // 1. Fetch full profile details via SECURITY DEFINER RPC (respects bureau/block/community RLS)
       const { data: profileData, error: profileError } = await supabase
-        .rpc('get_peer_profile', { _id: id })
+        .rpc('get_peer_profile_full', { _id: id })
         .maybeSingle();
 
       let fetchedCoverPath: string | null = null;
@@ -674,15 +701,23 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
 
             <TouchableOpacity
               style={[styles.primaryActionBtn, styles.primaryChatBtn]}
-              onPress={() => router.push(`/chat/${id}` as any)}
+              onPress={() => handleOpenChat(id)}
             >
               <Text style={styles.primaryChatBtnText}>💬 Send Message</Text>
             </TouchableOpacity>
           </View>
 
-          {/* Section: Personal Information */}
+          {/* Section: About Me */}
+          {profile.about_me ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionHeader}>About Me</Text>
+              <Text style={styles.preferencesText}>{profile.about_me}</Text>
+            </View>
+          ) : null}
+
+          {/* Section: Personal & Birth Details */}
           <View style={styles.section}>
-            <Text style={styles.sectionHeader}>Personal Details</Text>
+            <Text style={styles.sectionHeader}>Personal & Birth Details</Text>
             <View style={styles.grid}>
               <View style={styles.gridItem}>
                 <Text style={styles.infoLabel}>Date of Birth</Text>
@@ -692,10 +727,54 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
                 <Text style={styles.infoLabel}>Gender</Text>
                 <Text style={styles.infoValue}>{profile.gender}</Text>
               </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.infoLabel}>Height</Text>
-                <Text style={styles.infoValue}>{profile.height || 'Not Specified'}</Text>
-              </View>
+              {profile.height ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Height</Text>
+                  <Text style={styles.infoValue}>{profile.height}</Text>
+                </View>
+              ) : null}
+              {profile.marital_status ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Marital Status</Text>
+                  <Text style={styles.infoValue}>{profile.marital_status}</Text>
+                </View>
+              ) : null}
+              {profile.complexion ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Complexion</Text>
+                  <Text style={styles.infoValue}>{profile.complexion}</Text>
+                </View>
+              ) : null}
+              {profile.blood_group ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Blood Group</Text>
+                  <Text style={styles.infoValue}>{profile.blood_group}</Text>
+                </View>
+              ) : null}
+              {profile.diet ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Diet</Text>
+                  <Text style={styles.infoValue}>{profile.diet}</Text>
+                </View>
+              ) : null}
+              {profile.languages ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Languages</Text>
+                  <Text style={styles.infoValue}>{profile.languages}</Text>
+                </View>
+              ) : null}
+              {profile.time_of_birth ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Time of Birth</Text>
+                  <Text style={styles.infoValue}>{formatDisplayTime(profile.time_of_birth)}</Text>
+                </View>
+              ) : null}
+              {profile.place_of_birth ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Place of Birth</Text>
+                  <Text style={styles.infoValue}>{profile.place_of_birth}</Text>
+                </View>
+              ) : null}
               <View style={styles.gridItem}>
                 <Text style={styles.infoLabel}>Lives In</Text>
                 <Text style={styles.infoValue}>{profile.current_place || 'Not Specified'}</Text>
@@ -707,14 +786,32 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
             </View>
           </View>
 
-          {/* Section: Profession & Income */}
+          {/* Section: Education & Career */}
           <View style={styles.section}>
             <Text style={styles.sectionHeader}>Education & Career</Text>
             <View style={styles.grid}>
+              {profile.education ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Highest Education</Text>
+                  <Text style={styles.infoValue}>{profile.education}</Text>
+                </View>
+              ) : null}
+              {profile.college ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>College / University</Text>
+                  <Text style={styles.infoValue}>{profile.college}</Text>
+                </View>
+              ) : null}
               <View style={styles.gridItem}>
                 <Text style={styles.infoLabel}>Profession</Text>
                 <Text style={styles.infoValue}>{profile.occupation || 'Not Specified'}</Text>
               </View>
+              {profile.employer ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Employer / Company</Text>
+                  <Text style={styles.infoValue}>{profile.employer}</Text>
+                </View>
+              ) : null}
               <View style={styles.gridItem}>
                 <Text style={styles.infoLabel}>Annual Income</Text>
                 <Text style={styles.infoValue}>
@@ -723,6 +820,45 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
               </View>
             </View>
           </View>
+
+          {/* Section: Horoscope & Astrology (only if any field is filled) */}
+          {(profile.religion || profile.gotra || profile.rashi || profile.nakshatra || profile.manglik) ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionHeader}>Horoscope & Astrology</Text>
+              <View style={styles.grid}>
+                {profile.religion ? (
+                  <View style={styles.gridItem}>
+                    <Text style={styles.infoLabel}>Religion</Text>
+                    <Text style={styles.infoValue}>{profile.religion}</Text>
+                  </View>
+                ) : null}
+                {profile.gotra ? (
+                  <View style={styles.gridItem}>
+                    <Text style={styles.infoLabel}>Gotra / Gotram</Text>
+                    <Text style={styles.infoValue}>{profile.gotra}</Text>
+                  </View>
+                ) : null}
+                {profile.rashi ? (
+                  <View style={styles.gridItem}>
+                    <Text style={styles.infoLabel}>Rashi (Zodiac)</Text>
+                    <Text style={styles.infoValue}>{profile.rashi}</Text>
+                  </View>
+                ) : null}
+                {profile.nakshatra ? (
+                  <View style={styles.gridItem}>
+                    <Text style={styles.infoLabel}>Nakshatra</Text>
+                    <Text style={styles.infoValue}>{profile.nakshatra}</Text>
+                  </View>
+                ) : null}
+                {profile.manglik ? (
+                  <View style={styles.gridItem}>
+                    <Text style={styles.infoLabel}>Manglik Status</Text>
+                    <Text style={styles.infoValue}>{profile.manglik}</Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
 
           {/* Section: Family Details */}
           <View style={styles.section}>
@@ -744,10 +880,36 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
                 <Text style={styles.infoLabel}>Mother's Occupation</Text>
                 <Text style={styles.infoValue}>{profile.mother_occupation || '—'}</Text>
               </View>
-              <View style={styles.gridItem}>
-                <Text style={styles.infoLabel}>Siblings Count</Text>
-                <Text style={styles.infoValue}>{profile.siblings_count != null ? profile.siblings_count : '0'}</Text>
-              </View>
+              {profile.brothers ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Brothers</Text>
+                  <Text style={styles.infoValue}>{profile.brothers}</Text>
+                </View>
+              ) : null}
+              {profile.sisters ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Sisters</Text>
+                  <Text style={styles.infoValue}>{profile.sisters}</Text>
+                </View>
+              ) : null}
+              {profile.family_values ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Family Values</Text>
+                  <Text style={styles.infoValue}>{profile.family_values}</Text>
+                </View>
+              ) : null}
+              {profile.family_status ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Family Status</Text>
+                  <Text style={styles.infoValue}>{profile.family_status}</Text>
+                </View>
+              ) : null}
+              {profile.siblings_count != null && profile.siblings_count > 0 ? (
+                <View style={styles.gridItem}>
+                  <Text style={styles.infoLabel}>Siblings Count</Text>
+                  <Text style={styles.infoValue}>{profile.siblings_count}</Text>
+                </View>
+              ) : null}
             </View>
 
             {Array.isArray(profile.siblings) && profile.siblings.length > 0 && (
@@ -755,7 +917,7 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
                 <Text style={{ fontSize: 11, fontWeight: '700', color: '#8B1E3F', textTransform: 'uppercase', marginBottom: 6 }}>Sibling Details</Text>
                 {profile.siblings.map((sib, idx) => (
                   <Text key={idx} style={{ fontSize: 13, color: '#2C1B1F', marginTop: 4 }}>
-                    • <Text style={{ fontWeight: '600' }}>{sib.name || `Sibling ${idx + 1}`}</Text> {sib.occupation ? `(${sib.occupation})` : ''}
+                    • {formatSiblingDisplay(sib)}
                   </Text>
                 ))}
               </View>
@@ -779,7 +941,12 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
               <Text style={styles.contactDisclaimer}>
                 Authorized members of your bureau can see contact details below:
               </Text>
-              
+              {profile.contact_person ? (
+                <View style={styles.contactRow}>
+                  <Text style={styles.contactRowLabel}>Contact:</Text>
+                  <Text style={styles.contactRowValue}>{profile.contact_person}</Text>
+                </View>
+              ) : null}
               <View style={styles.contactRow}>
                 <Text style={styles.contactRowLabel}>Phone:</Text>
                 <Text style={styles.contactRowValue}>
@@ -792,6 +959,12 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack }: 
                   {maskEmail(profile.email)}
                 </Text>
               </View>
+              {profile.address ? (
+                <View style={[styles.contactRow, { alignItems: 'flex-start' }]}>
+                  <Text style={styles.contactRowLabel}>Address:</Text>
+                  <Text style={[styles.contactRowValue, { flex: 1 }]}>{profile.address}</Text>
+                </View>
+              ) : null}
             </View>
           </View>
 

@@ -122,25 +122,74 @@ export default function PublicProposalScreen({
             </Text>
 
             <View style={styles.infoGrid}>
-              {proposal.occupation && (
+              {!!proposal.education && (
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>Education</Text>
+                  <Text style={styles.infoValue}>{proposal.education}</Text>
+                </View>
+              )}
+              {!!proposal.college && (
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>College</Text>
+                  <Text style={styles.infoValue}>{proposal.college}</Text>
+                </View>
+              )}
+              {!!proposal.occupation && (
                 <View style={styles.infoItem}>
                   <Text style={styles.infoLabel}>Profession</Text>
                   <Text style={styles.infoValue}>{proposal.occupation}</Text>
                 </View>
               )}
-              {proposal.community && (
+              {!!proposal.employer && (
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>Employer</Text>
+                  <Text style={styles.infoValue}>{proposal.employer}</Text>
+                </View>
+              )}
+              {!!proposal.height && (
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>Height</Text>
+                  <Text style={styles.infoValue}>{proposal.height}</Text>
+                </View>
+              )}
+              {!!proposal.marital_status && (
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>Marital Status</Text>
+                  <Text style={styles.infoValue}>{proposal.marital_status}</Text>
+                </View>
+              )}
+              {!!proposal.diet && (
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>Diet</Text>
+                  <Text style={styles.infoValue}>{proposal.diet}</Text>
+                </View>
+              )}
+              {!!proposal.religion && (
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>Religion</Text>
+                  <Text style={styles.infoValue}>{proposal.religion}</Text>
+                </View>
+              )}
+              {!!proposal.community && (
                 <View style={styles.infoItem}>
                   <Text style={styles.infoLabel}>Community</Text>
                   <Text style={styles.infoValue}>{proposal.community}</Text>
                 </View>
               )}
-              {proposal.current_place && (
+              {!!proposal.current_place && (
                 <View style={styles.infoItem}>
                   <Text style={styles.infoLabel}>Location</Text>
                   <Text style={styles.infoValue}>{proposal.current_place}</Text>
                 </View>
               )}
             </View>
+
+            {!!proposal.about_me && (
+              <View style={{ backgroundColor: '#FAF5EE', borderRadius: 14, padding: 12, marginBottom: 16 }}>
+                <Text style={[styles.infoLabel, { marginBottom: 4 }]}>About</Text>
+                <Text style={{ fontSize: 13, color: '#2C1B1F', lineHeight: 19 }}>{proposal.about_me}</Text>
+              </View>
+            )}
 
             <TouchableOpacity style={styles.viewFullBtn} onPress={() => handleViewFull(proposal.id)}>
               <Text style={styles.viewFullBtnText}>View Full Profile & Photos →</Text>
@@ -260,6 +309,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#2C1B1F',
     fontWeight: '700',
+    flexShrink: 1,
+    textAlign: 'right',
+    paddingLeft: 12,
   },
   viewFullBtn: {
     backgroundColor: '#8B1E3F',

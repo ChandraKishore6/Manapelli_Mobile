@@ -297,7 +297,7 @@ export default function ProfileViewsScreen({ onBack: propOnBack, onOpenChat: pro
 
                   <TouchableOpacity
                     style={[styles.btn, styles.btnView]}
-                    onPress={() => router.push(`/profile/${p.id}` as any)}
+                    onPress={() => handleViewProfile(p.id)}
                   >
                     <Text style={styles.btnViewText}>View Profile</Text>
                   </TouchableOpacity>

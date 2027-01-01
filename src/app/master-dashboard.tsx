@@ -26,6 +26,17 @@ import {
   resetBureauAdminPasswordViaEdge,
 } from '../lib/admin-service';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
+import { ExtendedBiodataEditor, RichSiblingsEditor } from '../components/BiodataFormComponents';
+import {
+  EMPTY_EXTENDED_BIODATA,
+  extendedBiodataToDbPayload,
+  extractExtendedBiodata,
+  formatDisplayTime,
+  formatSiblingDisplay,
+  normalizeSiblings,
+  type ExtendedBiodataValues,
+  type SiblingItem,
+} from '../lib/profile-constants';
 
 interface Bureau {
   id: string;
@@ -51,18 +62,41 @@ interface Profile {
   email: string | null;
   phone: string | null;
   occupation: string | null;
+  education?: string | null;
+  college?: string | null;
+  employer?: string | null;
   salary: number | null;
   salary_currency: string;
   current_place: string | null;
   native_place: string | null;
   community: string | null;
+  allow_cross_bureau?: boolean | null;
   partner_preferences: string | null;
   father_name?: string | null;
   father_occupation?: string | null;
   mother_name?: string | null;
   mother_occupation?: string | null;
   siblings_count?: number | null;
-  siblings?: { name?: string; occupation?: string }[] | null;
+  siblings?: SiblingItem[] | null;
+  time_of_birth?: string | null;
+  place_of_birth?: string | null;
+  marital_status?: string | null;
+  complexion?: string | null;
+  blood_group?: string | null;
+  diet?: string | null;
+  languages?: string | null;
+  about_me?: string | null;
+  religion?: string | null;
+  gotra?: string | null;
+  rashi?: string | null;
+  nakshatra?: string | null;
+  manglik?: string | null;
+  brothers?: string | null;
+  sisters?: string | null;
+  family_values?: string | null;
+  family_status?: string | null;
+  contact_person?: string | null;
+  address?: string | null;
   status: 'pending' | 'approved' | 'rejected';
   rejection_reason: string | null;
   last_password: string | null;
@@ -127,6 +161,13 @@ export default function MasterDashboard() {
   const [editProfStatus, setEditProfStatus] = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [editProfRejection, setEditProfRejection] = useState('');
   const [editProfPartnerPref, setEditProfPartnerPref] = useState('');
+  const [editProfHeight, setEditProfHeight] = useState('');
+  const [editProfFatherName, setEditProfFatherName] = useState('');
+  const [editProfFatherOcc, setEditProfFatherOcc] = useState('');
+  const [editProfMotherName, setEditProfMotherName] = useState('');
+  const [editProfMotherOcc, setEditProfMotherOcc] = useState('');
+  const [editProfSiblings, setEditProfSiblings] = useState<SiblingItem[]>([]);
+  const [editProfExtended, setEditProfExtended] = useState<ExtendedBiodataValues>(EMPTY_EXTENDED_BIODATA);
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Bureau Approval Prompt (from Pending tab)
@@ -199,8 +240,15 @@ export default function MasterDashboard() {
   const [newMemCurrent, setNewMemCurrent] = useState('');
   const [newMemNative, setNewMemNative] = useState('');
   const [newMemOcc, setNewMemOcc] = useState('');
+  const [newMemHeight, setNewMemHeight] = useState('');
   const [newMemSalary, setNewMemSalary] = useState('');
   const [newMemPref, setNewMemPref] = useState('');
+  const [newMemFatherName, setNewMemFatherName] = useState('');
+  const [newMemFatherOcc, setNewMemFatherOcc] = useState('');
+  const [newMemMotherName, setNewMemMotherName] = useState('');
+  const [newMemMotherOcc, setNewMemMotherOcc] = useState('');
+  const [newMemSiblings, setNewMemSiblings] = useState<SiblingItem[]>([]);
+  const [newMemExtended, setNewMemExtended] = useState<ExtendedBiodataValues>(EMPTY_EXTENDED_BIODATA);
   const [creatingMember, setCreatingMember] = useState(false);
 
   const fetchMasterData = async () => {
@@ -324,6 +372,13 @@ export default function MasterDashboard() {
     setEditProfStatus(profile.status || 'pending');
     setEditProfRejection(profile.rejection_reason || '');
     setEditProfPartnerPref(profile.partner_preferences || '');
+    setEditProfHeight(profile.height || '');
+    setEditProfFatherName(profile.father_name || '');
+    setEditProfFatherOcc(profile.father_occupation || '');
+    setEditProfMotherName(profile.mother_name || '');
+    setEditProfMotherOcc(profile.mother_occupation || '');
+    setEditProfSiblings(normalizeSiblings(profile.siblings));
+    setEditProfExtended(extractExtendedBiodata(profile));
     // Load images
     loadProfileImages(profile.id);
   };
@@ -455,33 +510,57 @@ export default function MasterDashboard() {
 
     setCreatingMember(true);
     try {
-      const { data: createdProf, error } = await supabase
-        .from('profiles')
-        .insert({
-          bureau_id: newMemBurId,
-          community_id: newMemCommId || null,
-          full_name: newMemName,
-          dob: newMemDob,
-          gender: newMemGender,
-          email: newMemEmail,
-          phone: newMemPhone || null,
-          last_password: newMemPassword,
-          community: newMemCommName,
-          current_place: newMemCurrent || 'Not specified',
-          native_place: newMemNative || null,
-          occupation: newMemOcc || null,
-          salary: newMemSalary ? Number(newMemSalary) : null,
-          partner_preferences: newMemPref || null,
-          status: newMemStatus === 'approved' ? 'pending' : newMemStatus,
-        })
-        .select('id')
-        .single();
+      const profileId = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        const r = Math.random() * 16 | 0;
+        const v = c === 'x' ? r : (r & 0x3 | 0x8);
+        return v.toString(16);
+      });
+
+      const cleanSiblings = newMemSiblings.filter(
+        (s) => s.name?.trim() || s.occupation?.trim() || s.gender || s.relation,
+      );
+
+      // Use SECURITY DEFINER RPC (public.profiles has RLS enabled with no direct INSERT policy)
+      const { error } = await supabase.rpc('submit_profile_registration', {
+        p_id: profileId,
+        p_bureau_id: newMemBurId,
+        p_community_id: newMemCommId || null,
+        p_full_name: newMemName,
+        p_dob: newMemDob,
+        p_gender: newMemGender,
+        p_email: newMemEmail,
+        p_phone: newMemPhone || null,
+        p_last_password: newMemPassword,
+        p_community: newMemCommName || null,
+        p_current_place: newMemCurrent || 'Not specified',
+        p_native_place: newMemNative || null,
+        p_occupation: newMemOcc || null,
+        p_salary: newMemSalary ? Number(newMemSalary) : null,
+        p_partner_preferences: newMemPref || null,
+        p_image_paths: null,
+        p_allow_cross_bureau: true,
+      });
 
       if (error) {
         Alert.alert('Failed to Create Profile', error.message);
       } else {
-        if (createdProf?.id && newMemStatus === 'approved') {
-          const approveRes = await approveProfileViaEdge(createdProf.id, newMemPassword.trim());
+        // Persist all extended biodata, height & family fields via admin Edge Function
+        const extRes = await adminUpdateProfileViaEdge(profileId, {
+          height: newMemHeight.trim() || null,
+          father_name: newMemFatherName.trim() || null,
+          father_occupation: newMemFatherOcc.trim() || null,
+          mother_name: newMemMotherName.trim() || null,
+          mother_occupation: newMemMotherOcc.trim() || null,
+          siblings_count: cleanSiblings.length,
+          siblings: cleanSiblings,
+          ...extendedBiodataToDbPayload(newMemExtended),
+        });
+        if (!extRes.success) {
+          console.warn('Master add_member extended update warning:', extRes.error);
+        }
+
+        if (newMemStatus === 'approved') {
+          const approveRes = await approveProfileViaEdge(profileId, newMemPassword.trim());
           if (!approveRes.success) {
             Alert.alert(
               'Profile Created (Activation Pending)',
@@ -497,10 +576,17 @@ export default function MasterDashboard() {
         setNewMemPhone('');
         setNewMemPassword('');
         setNewMemOcc('');
+        setNewMemHeight('');
         setNewMemSalary('');
         setNewMemCurrent('');
         setNewMemNative('');
         setNewMemPref('');
+        setNewMemFatherName('');
+        setNewMemFatherOcc('');
+        setNewMemMotherName('');
+        setNewMemMotherOcc('');
+        setNewMemSiblings([]);
+        setNewMemExtended(EMPTY_EXTENDED_BIODATA);
         setActiveTab('profiles');
         await fetchMasterData();
       }
@@ -637,11 +723,15 @@ export default function MasterDashboard() {
     if (!selectedProfile) return;
     setSavingProfile(true);
     try {
+      const cleanSiblings = editProfSiblings.filter(
+        (s) => s.name?.trim() || s.occupation?.trim() || s.gender || s.relation,
+      );
       const res = await adminUpdateProfileViaEdge(selectedProfile.id, {
         full_name: editProfName,
         dob: editProfDob,
         gender: editProfGender,
         community: editProfComm,
+        height: editProfHeight.trim() || null,
         occupation: editProfOcc || null,
         salary: editProfSalary ? Number(editProfSalary) : null,
         salary_currency: editProfSalaryCurr,
@@ -653,6 +743,13 @@ export default function MasterDashboard() {
         status: editProfStatus,
         rejection_reason: editProfRejection || null,
         partner_preferences: editProfPartnerPref || null,
+        father_name: editProfFatherName.trim() || null,
+        father_occupation: editProfFatherOcc.trim() || null,
+        mother_name: editProfMotherName.trim() || null,
+        mother_occupation: editProfMotherOcc.trim() || null,
+        siblings_count: cleanSiblings.length,
+        siblings: cleanSiblings,
+        ...extendedBiodataToDbPayload(editProfExtended),
       });
 
       if (!res.success) {
@@ -1122,6 +1219,9 @@ export default function MasterDashboard() {
             <Text style={styles.label}>Occupation</Text>
             <TextInput style={styles.input} value={newMemOcc} onChangeText={setNewMemOcc} placeholder="e.g. Engineer" placeholderTextColor="#999" />
 
+            <Text style={styles.label}>Height</Text>
+            <TextInput style={styles.input} value={newMemHeight} onChangeText={setNewMemHeight} placeholder={"e.g. 5'7\""} placeholderTextColor="#999" />
+
             <Text style={styles.label}>Salary</Text>
             <TextInput style={styles.input} value={newMemSalary} onChangeText={setNewMemSalary} placeholder="Income per year" placeholderTextColor="#999" keyboardType="numeric" />
 
@@ -1162,7 +1262,23 @@ export default function MasterDashboard() {
               ))}
             </View>
 
-            <Text style={styles.label}>Partner Preferences</Text>
+            <Text style={[styles.label, { marginTop: 8 }]}>Father's Name</Text>
+            <TextInput style={styles.input} value={newMemFatherName} onChangeText={setNewMemFatherName} placeholder="Father's full name" placeholderTextColor="#999" />
+            <Text style={styles.label}>Father's Occupation</Text>
+            <TextInput style={styles.input} value={newMemFatherOcc} onChangeText={setNewMemFatherOcc} placeholder="e.g. Business / Retired" placeholderTextColor="#999" />
+            <Text style={styles.label}>Mother's Name</Text>
+            <TextInput style={styles.input} value={newMemMotherName} onChangeText={setNewMemMotherName} placeholder="Mother's full name" placeholderTextColor="#999" />
+            <Text style={styles.label}>Mother's Occupation</Text>
+            <TextInput style={styles.input} value={newMemMotherOcc} onChangeText={setNewMemMotherOcc} placeholder="e.g. Homemaker" placeholderTextColor="#999" />
+
+            <RichSiblingsEditor siblings={newMemSiblings} onChange={setNewMemSiblings} />
+
+            <ExtendedBiodataEditor
+              values={newMemExtended}
+              onChange={(patch) => setNewMemExtended((prev) => ({ ...prev, ...patch }))}
+            />
+
+            <Text style={[styles.label, { marginTop: 10 }]}>Partner Preferences</Text>
             <TextInput style={[styles.input, styles.textArea]} value={newMemPref} onChangeText={setNewMemPref} placeholder="Preferred criteria..." placeholderTextColor="#999" multiline />
 
             <TouchableOpacity style={styles.submitBtn} onPress={handleCreateMember} disabled={creatingMember}>
@@ -1618,6 +1734,9 @@ export default function MasterDashboard() {
                     <Text style={styles.label}>Occupation</Text>
                     <TextInput style={styles.input} value={editProfOcc} onChangeText={setEditProfOcc} />
 
+                    <Text style={styles.label}>Height</Text>
+                    <TextInput style={styles.input} value={editProfHeight} onChangeText={setEditProfHeight} placeholder={"e.g. 5'7\""} placeholderTextColor="#999" />
+
                     <Text style={styles.label}>Salary</Text>
                     <TextInput style={styles.input} value={editProfSalary} onChangeText={setEditProfSalary} keyboardType="numeric" />
 
@@ -1664,7 +1783,21 @@ export default function MasterDashboard() {
                     <Text style={styles.label}>Rejection Reason</Text>
                     <TextInput style={styles.input} value={editProfRejection} onChangeText={setEditProfRejection} />
 
-                    <Text style={styles.label}>Partner Preferences</Text>
+                    <Text style={styles.label}>Father's Name</Text>
+                    <TextInput style={styles.input} value={editProfFatherName} onChangeText={setEditProfFatherName} />
+                    <Text style={styles.label}>Father's Occupation</Text>
+                    <TextInput style={styles.input} value={editProfFatherOcc} onChangeText={setEditProfFatherOcc} />
+                    <Text style={styles.label}>Mother's Name</Text>
+                    <TextInput style={styles.input} value={editProfMotherName} onChangeText={setEditProfMotherName} />
+                    <Text style={styles.label}>Mother's Occupation</Text>
+                    <TextInput style={styles.input} value={editProfMotherOcc} onChangeText={setEditProfMotherOcc} />
+                    <RichSiblingsEditor siblings={editProfSiblings} onChange={setEditProfSiblings} />
+                    <ExtendedBiodataEditor
+                      values={editProfExtended}
+                      onChange={(patch) => setEditProfExtended((prev) => ({ ...prev, ...patch }))}
+                    />
+
+                    <Text style={[styles.label, { marginTop: 10 }]}>Partner Preferences</Text>
                     <TextInput
                       style={[styles.input, styles.textArea]}
                       value={editProfPartnerPref}
@@ -1744,6 +1877,54 @@ export default function MasterDashboard() {
                       <Text style={styles.detailLabel}>Date of Birth</Text>
                       <Text style={styles.detailValue}>{selectedProfile.dob}</Text>
                     </View>
+                    {!!selectedProfile.time_of_birth && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Time of Birth</Text>
+                        <Text style={styles.detailValue}>{formatDisplayTime(selectedProfile.time_of_birth)}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.place_of_birth && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Place of Birth</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.place_of_birth}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.marital_status && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Marital Status</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.marital_status}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.height && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Height</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.height}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.complexion && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Complexion</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.complexion}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.blood_group && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Blood Group</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.blood_group}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.diet && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Diet</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.diet}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.languages && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Languages</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.languages}</Text>
+                      </View>
+                    )}
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Caste / Community</Text>
                       <Text style={styles.detailValue}>{selectedProfile.community || 'Not specified'}</Text>
@@ -1756,10 +1937,56 @@ export default function MasterDashboard() {
                       <Text style={styles.detailLabel}>Native Place</Text>
                       <Text style={styles.detailValue}>{selectedProfile.native_place || 'Not specified'}</Text>
                     </View>
+                    {!!selectedProfile.education && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Education</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.education}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.college && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>College</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.college}</Text>
+                      </View>
+                    )}
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Occupation</Text>
                       <Text style={styles.detailValue}>{selectedProfile.occupation || 'Not specified'}</Text>
                     </View>
+                    {!!selectedProfile.employer && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Employer</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.employer}</Text>
+                      </View>
+                    )}
+                    {Boolean(selectedProfile.religion || selectedProfile.gotra || selectedProfile.rashi || selectedProfile.nakshatra || selectedProfile.manglik) && (
+                      <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F5F0EA' }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#8B1E3F', marginBottom: 4 }}>HOROSCOPE & ASTROLOGY</Text>
+                        {!!selectedProfile.religion && <View style={styles.detailRow}><Text style={styles.detailLabel}>Religion</Text><Text style={styles.detailValue}>{selectedProfile.religion}</Text></View>}
+                        {!!selectedProfile.gotra && <View style={styles.detailRow}><Text style={styles.detailLabel}>Gotra</Text><Text style={styles.detailValue}>{selectedProfile.gotra}</Text></View>}
+                        {!!selectedProfile.rashi && <View style={styles.detailRow}><Text style={styles.detailLabel}>Rashi</Text><Text style={styles.detailValue}>{selectedProfile.rashi}</Text></View>}
+                        {!!selectedProfile.nakshatra && <View style={styles.detailRow}><Text style={styles.detailLabel}>Nakshatra</Text><Text style={styles.detailValue}>{selectedProfile.nakshatra}</Text></View>}
+                        {!!selectedProfile.manglik && <View style={styles.detailRow}><Text style={styles.detailLabel}>Manglik</Text><Text style={styles.detailValue}>{selectedProfile.manglik}</Text></View>}
+                      </View>
+                    )}
+                    {Boolean(selectedProfile.father_name || selectedProfile.mother_name || selectedProfile.brothers || selectedProfile.sisters || selectedProfile.family_values || selectedProfile.family_status || (selectedProfile.siblings && selectedProfile.siblings.length > 0)) && (
+                      <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F5F0EA' }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#8B1E3F', marginBottom: 4 }}>FAMILY DETAILS</Text>
+                        {!!selectedProfile.family_values && <View style={styles.detailRow}><Text style={styles.detailLabel}>Family Values</Text><Text style={styles.detailValue}>{selectedProfile.family_values}</Text></View>}
+                        {!!selectedProfile.family_status && <View style={styles.detailRow}><Text style={styles.detailLabel}>Family Status</Text><Text style={styles.detailValue}>{selectedProfile.family_status}</Text></View>}
+                        {!!selectedProfile.father_name && <View style={styles.detailRow}><Text style={styles.detailLabel}>Father</Text><Text style={styles.detailValue}>{selectedProfile.father_name}{selectedProfile.father_occupation ? ` (${selectedProfile.father_occupation})` : ''}</Text></View>}
+                        {!!selectedProfile.mother_name && <View style={styles.detailRow}><Text style={styles.detailLabel}>Mother</Text><Text style={styles.detailValue}>{selectedProfile.mother_name}{selectedProfile.mother_occupation ? ` (${selectedProfile.mother_occupation})` : ''}</Text></View>}
+                        {!!selectedProfile.brothers && <View style={styles.detailRow}><Text style={styles.detailLabel}>Brothers</Text><Text style={styles.detailValue}>{selectedProfile.brothers}</Text></View>}
+                        {!!selectedProfile.sisters && <View style={styles.detailRow}><Text style={styles.detailLabel}>Sisters</Text><Text style={styles.detailValue}>{selectedProfile.sisters}</Text></View>}
+                        {Array.isArray(selectedProfile.siblings) && selectedProfile.siblings.length > 0 && (
+                          <View style={{ marginTop: 6 }}>
+                            {normalizeSiblings(selectedProfile.siblings).map((sib, i) => (
+                              <Text key={i} style={{ fontSize: 12, color: '#4A3E3D', marginTop: 3 }}>• {formatSiblingDisplay(sib)}</Text>
+                            ))}
+                          </View>
+                        )}
+                      </View>
+                    )}
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Email</Text>
                       <Text style={styles.detailValue}>{selectedProfile.email || 'Not specified'}</Text>
@@ -1768,6 +1995,30 @@ export default function MasterDashboard() {
                       <Text style={styles.detailLabel}>Phone</Text>
                       <Text style={styles.detailValue}>{selectedProfile.phone || 'Not specified'}</Text>
                     </View>
+                    {!!selectedProfile.contact_person && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Contact Person</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.contact_person}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.address && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Address</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.address}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.about_me && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>About Me</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.about_me}</Text>
+                      </View>
+                    )}
+                    {!!selectedProfile.partner_preferences && (
+                      <View style={styles.detailRow}>
+                        <Text style={styles.detailLabel}>Partner Preferences</Text>
+                        <Text style={styles.detailValue}>{selectedProfile.partner_preferences}</Text>
+                      </View>
+                    )}
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Status</Text>
                       <View style={[styles.statusBadge, selectedProfile.status === 'approved' && styles.statusApproved, selectedProfile.status === 'rejected' && styles.statusRejected]}>
@@ -2160,6 +2411,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#2C1B1F',
     fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'right',
+    paddingLeft: 12,
   },
   actionRow: {
     flexDirection: 'row',

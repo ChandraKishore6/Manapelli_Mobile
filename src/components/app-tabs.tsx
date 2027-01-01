@@ -175,6 +175,7 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
           <ProfileDetailScreen
             id={currentRoute.profileId}
             onBack={popScreen}
+            onOpenChat={(peerId) => pushScreen({ screen: 'chat_detail', peerProfileId: peerId })}
           />
         );
       default:

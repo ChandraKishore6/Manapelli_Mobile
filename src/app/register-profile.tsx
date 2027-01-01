@@ -3,9 +3,11 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -16,7 +18,6 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { HEIGHT_OPTIONS, POPULAR_CURRENCIES } from '../lib/formatters';
 import {
@@ -29,6 +30,26 @@ import {
 } from '../lib/otp-service';
 import { uploadImageToBucket } from '../lib/image-upload';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
+import {
+  OptionChipsField,
+  RichSiblingsEditor,
+  TimePickerField,
+} from '../components/BiodataFormComponents';
+import {
+  BLOOD_GROUP_OPTIONS,
+  COMPLEXION_OPTIONS,
+  DIET_OPTIONS,
+  EMPTY_EXTENDED_BIODATA,
+  FAMILY_STATUS_OPTIONS,
+  FAMILY_VALUES_OPTIONS,
+  MANGLIK_OPTIONS,
+  MARITAL_STATUS_OPTIONS,
+  RELIGION_OPTIONS,
+  SIBLING_COUNT_CHOICES,
+  extendedBiodataToDbPayload,
+  type ExtendedBiodataValues,
+  type SiblingItem,
+} from '../lib/profile-constants';
 
 interface Community {
   id: string;
@@ -57,8 +78,9 @@ export default function RegisterProfileScreen({
   initialBureauId = '',
 }: RegisterProfileProps) {
   const insets = useSafeAreaInsets();
-  const router = useRouter();
   const [step, setStep] = useState(initialCommunityId ? 3 : 1);
+  const [detailsSection, setDetailsSection] = useState<1 | 2 | 3 | 4>(1);
+  const [showAstrology, setShowAstrology] = useState(false);
   const [communities, setCommunities] = useState<Community[]>([]);
   const [loadingComms, setLoadingComms] = useState(true);
   const [bureaus, setBureaus] = useState<Bureau[]>([]);
@@ -109,7 +131,10 @@ export default function RegisterProfileScreen({
   const [motherName, setMotherName] = useState('');
   const [motherOccupation, setMotherOccupation] = useState('');
   const [siblingsCount, setSiblingsCount] = useState('0');
-  const [siblings, setSiblings] = useState<Array<{ name: string; occupation: string }>>([]);
+  const [siblings, setSiblings] = useState<SiblingItem[]>([]);
+  const [extended, setExtended] = useState<ExtendedBiodataValues>(EMPTY_EXTENDED_BIODATA);
+  const updateExtended = (patch: Partial<ExtendedBiodataValues>) =>
+    setExtended((prev) => ({ ...prev, ...patch }));
   const [partnerPreferences, setPartnerPreferences] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
 
@@ -227,22 +252,6 @@ export default function RegisterProfileScreen({
     }
   };
 
-  const handleSiblingsCountChange = (countStr: string) => {
-    setSiblingsCount(countStr);
-    const count = Math.max(0, parseInt(countStr, 10) || 0);
-    setSiblings((prev) => {
-      const next = [...prev];
-      if (next.length < count) {
-        for (let i = next.length; i < count; i++) {
-          next.push({ name: '', occupation: '' });
-        }
-      } else {
-        next.splice(count);
-      }
-      return next;
-    });
-  };
-
   // Fetch Communities on mount
   useEffect(() => {
     const fetchCommunities = async () => {
@@ -331,6 +340,11 @@ export default function RegisterProfileScreen({
   };
 
   const handlePrevStep = () => {
+    // Inside Step 4, step back through subsections first
+    if (step === 4 && detailsSection > 1) {
+      setDetailsSection((detailsSection - 1) as 1 | 2 | 3 | 4);
+      return;
+    }
     // At the very first step, go back to home/welcome
     if (step === 1) {
       onShowWelcome();
@@ -404,6 +418,17 @@ export default function RegisterProfileScreen({
     }
     if (!fullName.trim() || !dob || !gender) {
       Alert.alert('Details Required', 'Please fill in candidate full name, date of birth, and gender.');
+      setDetailsSection(1);
+      return;
+    }
+    if (!phone.trim()) {
+      Alert.alert('Phone Required', 'Please enter a contact phone number.');
+      setDetailsSection(1);
+      return;
+    }
+    if (!currentPlace.trim() || !occupation.trim()) {
+      Alert.alert('Details Required', 'Please enter current city and occupation.');
+      setDetailsSection(2);
       return;
     }
     if (!photos.length) {
@@ -411,6 +436,7 @@ export default function RegisterProfileScreen({
         'Photo Required 📷',
         'Please upload at least 1 photo to create your profile. Remember, uploading more photos greatly increases your chances of finding a connection!'
       );
+      setDetailsSection(4);
       return;
     }
     if (!eulaAccepted) {
@@ -478,7 +504,10 @@ export default function RegisterProfileScreen({
       if (submitError) {
         Alert.alert('Submission Failed', submitError.message);
       } else {
-        // Save extra candidate, family, currency & community_other fields securely via Edge Function
+        const cleanSiblings = siblings.filter(
+          (s) => s.name?.trim() || s.occupation?.trim() || s.gender || s.relation,
+        );
+        // Save all extended biodata, family, currency & community_other fields securely via Edge Function
         // (direct anon UPDATE on profiles is blocked by RLS)
         const extRes = await updatePendingProfileExtended(profileId, email, {
           allow_cross_bureau: allowCrossBureau,
@@ -487,12 +516,13 @@ export default function RegisterProfileScreen({
             : null,
           height: height || null,
           salary_currency: salaryCurrency || 'INR',
-          father_name: fatherName || null,
-          father_occupation: fatherOccupation || null,
-          mother_name: motherName || null,
-          mother_occupation: motherOccupation || null,
-          siblings_count: Number(siblingsCount || 0),
-          siblings: siblings.filter((s) => s.name.trim() || s.occupation.trim()),
+          father_name: fatherName.trim() || null,
+          father_occupation: fatherOccupation.trim() || null,
+          mother_name: motherName.trim() || null,
+          mother_occupation: motherOccupation.trim() || null,
+          siblings_count: cleanSiblings.length || Number(siblingsCount || 0),
+          siblings: cleanSiblings,
+          ...extendedBiodataToDbPayload(extended),
         });
         if (!extRes.success) {
           console.warn('Extended profile update warning:', extRes.error);
@@ -858,346 +888,552 @@ export default function RegisterProfileScreen({
             </View>
           )}
 
-          {/* Step 4: Profile Details & Photos */}
+          {/* Step 4: Profile Details & Photos (4-section progressive wizard) */}
           {step === 4 && (
             <View style={styles.formCard}>
               <Text style={styles.sectionTitle}>Candidate Details & Photos</Text>
               <Text style={styles.sectionSubtitle}>
-                Provide candidate information, family background, and upload profile photos.
+                Complete your biodata in 4 quick sections. Optional fields can be added anytime later.
               </Text>
 
-              {/* Candidate Info */}
-              <Text style={styles.label}>Full Name *</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Enter bride or groom's full name"
-                placeholderTextColor="#999"
-                value={fullName}
-                onChangeText={setFullName}
-              />
-
-              <Text style={styles.label}>Gender *</Text>
-              <View style={styles.genderContainer}>
-                {(['male', 'female'] as const).map((g) => (
-                  <TouchableOpacity
-                    key={g}
-                    style={[styles.genderBtn, gender === g && styles.genderBtnActive]}
-                    onPress={() => setGender(g)}
-                  >
-                    <Text style={[styles.genderBtnText, gender === g && styles.genderBtnTextActive]}>
-                      {g === 'male' ? 'Bridegroom' : 'Bride'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+              {/* Progress Bar */}
+              <View style={{ height: 6, backgroundColor: '#EFEAE2', borderRadius: 4, overflow: 'hidden', marginBottom: 12 }}>
+                <View style={{ height: '100%', width: `${(detailsSection / 4) * 100}%`, backgroundColor: '#8B1E3F', borderRadius: 4 }} />
               </View>
 
-              {/* Date of Birth Picker */}
-              <Text style={styles.label}>Date of Birth *</Text>
-              <TouchableOpacity
-                style={styles.datePickerToggle}
-                onPress={() => setShowDatePicker(true)}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.datePickerToggleText, !dob && { color: '#999' }]}>
-                  {dob ? dob : 'Select Date of Birth (YYYY-MM-DD)'}
-                </Text>
-              </TouchableOpacity>
-
-              {/* Android/iOS date pickers */}
-              {showDatePicker && Platform.OS !== 'ios' && (
-                <DateTimePicker
-                  value={dobDate}
-                  mode="date"
-                  display="default"
-                  maximumDate={new Date(new Date().getFullYear() - 18, 0, 1)}
-                  onChange={onChangeDob}
-                />
-              )}
-
-              {/* iOS Picker in Modal */}
-              {showDatePicker && Platform.OS === 'ios' && (
-                <Modal transparent animationType="fade" visible={showDatePicker}>
-                  <View style={styles.iosPickerOverlay}>
-                    <View style={styles.iosPickerContainer}>
-                      <DateTimePicker
-                        value={dobDate}
-                        mode="date"
-                        display="spinner"
-                        maximumDate={new Date(new Date().getFullYear() - 18, 0, 1)}
-                        onChange={(event, date) => date && setDobDate(date)}
-                      />
-                      <TouchableOpacity
-                        style={styles.iosPickerDoneBtn}
-                        onPress={() => {
-                          const year = dobDate.getFullYear();
-                          const month = String(dobDate.getMonth() + 1).padStart(2, '0');
-                          const day = String(dobDate.getDate()).padStart(2, '0');
-                          const formatted = `${year}-${month}-${day}`;
-                          setDob(formatted);
-                          setShowDatePicker(false);
+              {/* Interactive Section Pills */}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }} contentContainerStyle={{ gap: 8 }}>
+                {([
+                  { id: 1 as const, label: '1. Personal & Birth' },
+                  { id: 2 as const, label: '2. Career & Places' },
+                  { id: 3 as const, label: '3. Family & Siblings' },
+                  { id: 4 as const, label: '4. Photos, Bio & Review' },
+                ]).map((sec) => {
+                  const active = detailsSection === sec.id;
+                  const done = detailsSection > sec.id;
+                  return (
+                    <TouchableOpacity
+                      key={sec.id}
+                      onPress={() => setDetailsSection(sec.id)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 20,
+                        borderWidth: 1,
+                        borderColor: active ? '#8B1E3F' : done ? '#10B981' : '#E0D5C8',
+                        backgroundColor: active ? '#8B1E3F' : done ? '#ECFDF5' : '#FAF7F2',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: active ? '#FFFFFF' : done ? '#065F46' : '#5E4F52',
                         }}
                       >
-                        <Text style={styles.iosPickerDoneText}>Confirm Date</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </Modal>
-              )}
-
-              <Text style={[styles.label, { marginTop: 14 }]}>Contact Phone Number *</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="+91 XXXXX XXXXX"
-                placeholderTextColor="#999"
-                value={phone}
-                onChangeText={setPhone}
-                keyboardType="phone-pad"
-              />
-
-              <Text style={styles.label}>Height (Optional)</Text>
-              <TouchableOpacity
-                style={styles.pickerToggle}
-                onPress={() => setShowHeightModal(true)}
-              >
-                <Text style={[styles.pickerToggleText, !height && { color: '#999' }]}>
-                  {height ? height : 'Select Height'}
-                </Text>
-              </TouchableOpacity>
-
-              <CityAutocompleteInput
-                label="Current City / Location *"
-                placeholder="Search city e.g. Hyderabad, Bengaluru..."
-                value={currentPlace}
-                onChangeText={setCurrentPlace}
-              />
-
-              <CityAutocompleteInput
-                label="Native Place (Optional)"
-                placeholder="Search native hometown..."
-                value={nativePlace}
-                onChangeText={setNativePlace}
-              />
-
-              <Text style={styles.label}>Occupation *</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="e.g. Software Engineer, Doctor"
-                placeholderTextColor="#999"
-                value={occupation}
-                onChangeText={setOccupation}
-              />
-
-              <Text style={styles.label}>Annual Salary & Currency (Optional)</Text>
-              <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16 }}>
-                <TouchableOpacity
-                  style={[styles.pickerToggle, { width: 100, marginBottom: 0 }]}
-                  onPress={() => setShowCurrencyModal(true)}
-                >
-                  <Text style={styles.pickerToggleText}>{salaryCurrency}</Text>
-                </TouchableOpacity>
-                <TextInput
-                  style={[styles.input, { flex: 1, marginBottom: 0 }]}
-                  placeholder="e.g. 1500000"
-                  placeholderTextColor="#999"
-                  value={salary}
-                  onChangeText={setSalary}
-                  keyboardType="numeric"
-                />
-              </View>
-
-              {/* Family Details Sub-section */}
-              <View style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#EFEAE2' }}>
-                <Text style={[styles.sectionTitle, { fontSize: 16, marginBottom: 12 }]}>Family Details</Text>
-                
-                <Text style={styles.label}>Father's Name</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Father's full name"
-                  placeholderTextColor="#999"
-                  value={fatherName}
-                  onChangeText={setFatherName}
-                />
-
-                <Text style={styles.label}>Father's Occupation</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. Business / Service / Retired"
-                  placeholderTextColor="#999"
-                  value={fatherOccupation}
-                  onChangeText={setFatherOccupation}
-                />
-
-                <Text style={styles.label}>Mother's Name</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Mother's full name"
-                  placeholderTextColor="#999"
-                  value={motherName}
-                  onChangeText={setMotherName}
-                />
-
-                <Text style={styles.label}>Mother's Occupation</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. Homemaker / Teacher / Business"
-                  placeholderTextColor="#999"
-                  value={motherOccupation}
-                  onChangeText={setMotherOccupation}
-                />
-
-                <Text style={styles.label}>Number of Siblings</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
-                  {['0', '1', '2', '3', '4', '5'].map((num) => (
-                    <TouchableOpacity
-                      key={num}
-                      style={[
-                        styles.commChip,
-                        siblingsCount === num && styles.commChipActive,
-                        { paddingHorizontal: 14, paddingVertical: 8 },
-                      ]}
-                      onPress={() => handleSiblingsCountChange(num)}
-                    >
-                      <Text style={[styles.commChipText, siblingsCount === num && styles.commChipTextActive]}>
-                        {num === '0' ? 'None' : num}
+                        {done ? '✓ ' : ''}{sec.label}
                       </Text>
                     </TouchableOpacity>
-                  ))}
-                </View>
+                  );
+                })}
+              </ScrollView>
 
-                {siblings.map((sib, idx) => (
-                  <View key={idx} style={{ backgroundColor: '#FCFAF6', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#EFEAE2', marginBottom: 12 }}>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#8B1E3F', marginBottom: 8, textTransform: 'uppercase' }}>
-                      Sibling {idx + 1}
+              {/* SECTION 1: Personal & Birth */}
+              {detailsSection === 1 && (
+                <View>
+                  <Text style={styles.label}>Full Name *</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Enter bride or groom's full name"
+                    placeholderTextColor="#999"
+                    value={fullName}
+                    onChangeText={setFullName}
+                  />
+
+                  <Text style={styles.label}>Gender *</Text>
+                  <View style={styles.genderContainer}>
+                    {(['male', 'female'] as const).map((g) => (
+                      <TouchableOpacity
+                        key={g}
+                        style={[styles.genderBtn, gender === g && styles.genderBtnActive]}
+                        onPress={() => setGender(g)}
+                      >
+                        <Text style={[styles.genderBtnText, gender === g && styles.genderBtnTextActive]}>
+                          {g === 'male' ? 'Bridegroom' : 'Bride'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
+                  {/* Date of Birth Picker */}
+                  <Text style={styles.label}>Date of Birth *</Text>
+                  <TouchableOpacity
+                    style={styles.datePickerToggle}
+                    onPress={() => setShowDatePicker(true)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.datePickerToggleText, !dob && { color: '#999' }]}>
+                      {dob ? dob : 'Select Date of Birth (YYYY-MM-DD)'}
                     </Text>
-                    <Text style={styles.label}>Name</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Sibling name"
-                      placeholderTextColor="#999"
-                      value={sib.name}
-                      onChangeText={(val) => {
-                        setSiblings((prev) => {
-                          const next = [...prev];
-                          next[idx] = { ...next[idx], name: val };
-                          return next;
-                        });
-                      }}
+                  </TouchableOpacity>
+
+                  {showDatePicker && Platform.OS !== 'ios' && (
+                    <DateTimePicker
+                      value={dobDate}
+                      mode="date"
+                      display="default"
+                      maximumDate={new Date(new Date().getFullYear() - 18, 0, 1)}
+                      onChange={onChangeDob}
                     />
-                    <Text style={styles.label}>Occupation</Text>
+                  )}
+
+                  {showDatePicker && Platform.OS === 'ios' && (
+                    <Modal transparent animationType="fade" visible={showDatePicker}>
+                      <View style={styles.iosPickerOverlay}>
+                        <View style={styles.iosPickerContainer}>
+                          <DateTimePicker
+                            value={dobDate}
+                            mode="date"
+                            display="spinner"
+                            maximumDate={new Date(new Date().getFullYear() - 18, 0, 1)}
+                            onChange={(event, date) => date && setDobDate(date)}
+                          />
+                          <TouchableOpacity
+                            style={styles.iosPickerDoneBtn}
+                            onPress={() => {
+                              const year = dobDate.getFullYear();
+                              const month = String(dobDate.getMonth() + 1).padStart(2, '0');
+                              const day = String(dobDate.getDate()).padStart(2, '0');
+                              const formatted = `${year}-${month}-${day}`;
+                              setDob(formatted);
+                              setShowDatePicker(false);
+                            }}
+                          >
+                            <Text style={styles.iosPickerDoneText}>Confirm Date</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    </Modal>
+                  )}
+
+                  <Text style={[styles.label, { marginTop: 14 }]}>Contact Phone Number *</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="+91 XXXXX XXXXX"
+                    placeholderTextColor="#999"
+                    value={phone}
+                    onChangeText={setPhone}
+                    keyboardType="phone-pad"
+                  />
+
+                  <Text style={styles.label}>Height (Optional)</Text>
+                  <TouchableOpacity
+                    style={styles.pickerToggle}
+                    onPress={() => setShowHeightModal(true)}
+                  >
+                    <Text style={[styles.pickerToggleText, !height && { color: '#999' }]}>
+                      {height ? height : 'Select Height'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <OptionChipsField
+                    label="Marital Status"
+                    options={MARITAL_STATUS_OPTIONS}
+                    value={extended.marital_status}
+                    onChange={(v) => updateExtended({ marital_status: v })}
+                  />
+                  <OptionChipsField
+                    label="Complexion"
+                    options={COMPLEXION_OPTIONS}
+                    value={extended.complexion}
+                    onChange={(v) => updateExtended({ complexion: v })}
+                  />
+                  <OptionChipsField
+                    label="Blood Group"
+                    options={BLOOD_GROUP_OPTIONS}
+                    value={extended.blood_group}
+                    onChange={(v) => updateExtended({ blood_group: v })}
+                  />
+                  <OptionChipsField
+                    label="Dietary Preference"
+                    options={DIET_OPTIONS}
+                    value={extended.diet}
+                    onChange={(v) => updateExtended({ diet: v })}
+                  />
+                  <TimePickerField
+                    label="Time of Birth"
+                    value={extended.time_of_birth}
+                    onChange={(v) => updateExtended({ time_of_birth: v })}
+                  />
+                  <CityAutocompleteInput
+                    label="Place of Birth (Optional)"
+                    placeholder="Search birth city e.g. Hyderabad, Vijayawada..."
+                    value={extended.place_of_birth}
+                    onChangeText={(v) => updateExtended({ place_of_birth: v })}
+                  />
+                  <Text style={styles.label}>Languages Known (Optional)</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. Telugu, English, Hindi"
+                    placeholderTextColor="#999"
+                    value={extended.languages}
+                    onChangeText={(v) => updateExtended({ languages: v })}
+                  />
+                </View>
+              )}
+
+              {/* SECTION 2: Career & Places */}
+              {detailsSection === 2 && (
+                <View>
+                  <CityAutocompleteInput
+                    label="Current City / Location *"
+                    placeholder="Search city e.g. Hyderabad, Bengaluru..."
+                    value={currentPlace}
+                    onChangeText={setCurrentPlace}
+                  />
+
+                  <CityAutocompleteInput
+                    label="Native Place (Optional)"
+                    placeholder="Search native hometown..."
+                    value={nativePlace}
+                    onChangeText={setNativePlace}
+                  />
+
+                  <Text style={styles.label}>Highest Education (Optional)</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. B.Tech / M.B.A / M.S."
+                    placeholderTextColor="#999"
+                    value={extended.education}
+                    onChangeText={(v) => updateExtended({ education: v })}
+                  />
+
+                  <Text style={styles.label}>College / University (Optional)</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. Osmania University / IIT"
+                    placeholderTextColor="#999"
+                    value={extended.college}
+                    onChangeText={(v) => updateExtended({ college: v })}
+                  />
+
+                  <Text style={styles.label}>Occupation *</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. Software Engineer, Doctor"
+                    placeholderTextColor="#999"
+                    value={occupation}
+                    onChangeText={setOccupation}
+                  />
+
+                  <Text style={styles.label}>Employer / Company (Optional)</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. Google / Microsoft / TCS"
+                    placeholderTextColor="#999"
+                    value={extended.employer}
+                    onChangeText={(v) => updateExtended({ employer: v })}
+                  />
+
+                  <Text style={styles.label}>Annual Salary & Currency (Optional)</Text>
+                  <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16 }}>
+                    <TouchableOpacity
+                      style={[styles.pickerToggle, { width: 100, marginBottom: 0 }]}
+                      onPress={() => setShowCurrencyModal(true)}
+                    >
+                      <Text style={styles.pickerToggleText}>{salaryCurrency}</Text>
+                    </TouchableOpacity>
                     <TextInput
-                      style={[styles.input, { marginBottom: 0 }]}
-                      placeholder="Sibling occupation"
+                      style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                      placeholder="e.g. 1500000"
                       placeholderTextColor="#999"
-                      value={sib.occupation}
-                      onChangeText={(val) => {
-                        setSiblings((prev) => {
-                          const next = [...prev];
-                          next[idx] = { ...next[idx], occupation: val };
-                          return next;
-                        });
-                      }}
+                      value={salary}
+                      onChangeText={setSalary}
+                      keyboardType="numeric"
                     />
                   </View>
-                ))}
-              </View>
-
-              {/* Partner Preferences */}
-              <View style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#EFEAE2' }}>
-                <Text style={[styles.sectionTitle, { fontSize: 16, marginBottom: 8 }]}>Partner Preferences</Text>
-                <TextInput
-                  style={[styles.input, styles.textArea]}
-                  placeholder="Describe who you are looking for (age, education, expectations)..."
-                  placeholderTextColor="#999"
-                  value={partnerPreferences}
-                  onChangeText={setPartnerPreferences}
-                  multiline
-                  numberOfLines={4}
-                />
-              </View>
-
-              {/* Profile Photos */}
-              <View style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#EFEAE2' }}>
-                <Text style={[styles.sectionTitle, { fontSize: 16, marginBottom: 4 }]}>Profile Photos *</Text>
-                <Text style={{ fontSize: 12, color: '#6B7280', marginBottom: 10 }}>
-                  Upload at least 1 photo (Max 5 photos). First image will be set as cover.
-                </Text>
-
-                <View style={{ backgroundColor: '#FFF7ED', padding: 12, borderRadius: 10, borderWidth: 1, borderColor: '#FFEDD5', marginBottom: 14, flexDirection: 'row', alignItems: 'center' }}>
-                  <Text style={{ fontSize: 18, marginRight: 8 }}>💡</Text>
-                  <Text style={{ flex: 1, fontSize: 12, color: '#9A3412', fontWeight: '500' }}>
-                    Profiles with photos receive up to 5x more response & connection requests!
-                  </Text>
                 </View>
+              )}
 
-                <View style={styles.photoGrid}>
-                  {photos.map((uri, idx) => (
-                    <View key={idx} style={styles.photoWrapper}>
-                      <Image source={{ uri }} style={styles.photoThumb} />
-                      {idx === 0 && (
-                        <View style={styles.coverLabel}>
-                          <Text style={styles.coverLabelText}>COVER</Text>
-                        </View>
-                      )}
-                      <TouchableOpacity
-                        style={styles.removePhotoBtn}
-                        onPress={() => handleRemovePhoto(idx)}
-                      >
-                        <Text style={styles.removePhotoText}>✕</Text>
-                      </TouchableOpacity>
+              {/* SECTION 3: Family & Siblings */}
+              {detailsSection === 3 && (
+                <View>
+                  <Text style={styles.label}>Father's Name</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Father's full name"
+                    placeholderTextColor="#999"
+                    value={fatherName}
+                    onChangeText={setFatherName}
+                  />
+
+                  <Text style={styles.label}>Father's Occupation</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. Business / Service / Retired"
+                    placeholderTextColor="#999"
+                    value={fatherOccupation}
+                    onChangeText={setFatherOccupation}
+                  />
+
+                  <Text style={styles.label}>Mother's Name</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Mother's full name"
+                    placeholderTextColor="#999"
+                    value={motherName}
+                    onChangeText={setMotherName}
+                  />
+
+                  <Text style={styles.label}>Mother's Occupation</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. Homemaker / Teacher / Business"
+                    placeholderTextColor="#999"
+                    value={motherOccupation}
+                    onChangeText={setMotherOccupation}
+                  />
+
+                  <OptionChipsField
+                    label="Brothers"
+                    options={SIBLING_COUNT_CHOICES}
+                    value={extended.brothers}
+                    onChange={(v) => updateExtended({ brothers: v })}
+                  />
+                  <OptionChipsField
+                    label="Sisters"
+                    options={SIBLING_COUNT_CHOICES}
+                    value={extended.sisters}
+                    onChange={(v) => updateExtended({ sisters: v })}
+                  />
+                  <OptionChipsField
+                    label="Family Values"
+                    options={FAMILY_VALUES_OPTIONS}
+                    value={extended.family_values}
+                    onChange={(v) => updateExtended({ family_values: v })}
+                  />
+                  <OptionChipsField
+                    label="Family Status"
+                    options={FAMILY_STATUS_OPTIONS}
+                    value={extended.family_status}
+                    onChange={(v) => updateExtended({ family_status: v })}
+                  />
+
+                  <RichSiblingsEditor
+                    siblings={siblings}
+                    onChange={(next) => {
+                      setSiblings(next);
+                      setSiblingsCount(String(next.length));
+                    }}
+                  />
+                </View>
+              )}
+
+              {/* SECTION 4: Photos, Horoscope, Bio & Review */}
+              {detailsSection === 4 && (
+                <View>
+                  {/* Collapsible Horoscope Toggle */}
+                  <View style={{ backgroundColor: '#FAF5EE', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#EFEAE2', marginBottom: 14 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={{ fontSize: 14, fontWeight: '700', color: '#8B1E3F' }}>Horoscope & Astrology (Optional)</Text>
+                        <Text style={{ fontSize: 11, color: '#706064', marginTop: 2 }}>Add religion, gotra, rashi, nakshatra & manglik</Text>
+                      </View>
+                      <Switch
+                        value={showAstrology}
+                        onValueChange={setShowAstrology}
+                        trackColor={{ false: '#DFD6CE', true: '#D9A7B3' }}
+                        thumbColor={showAstrology ? '#8B1E3F' : '#F4F3F4'}
+                      />
                     </View>
-                  ))}
+                    {showAstrology && (
+                      <View style={{ marginTop: 12 }}>
+                        <OptionChipsField
+                          label="Religion"
+                          options={RELIGION_OPTIONS}
+                          value={extended.religion}
+                          onChange={(v) => updateExtended({ religion: v })}
+                        />
+                        <Text style={styles.label}>Gotra / Gotram</Text>
+                        <TextInput
+                          style={styles.input}
+                          placeholder="e.g. Kasyapa"
+                          placeholderTextColor="#999"
+                          value={extended.gotra}
+                          onChangeText={(v) => updateExtended({ gotra: v })}
+                        />
+                        <Text style={styles.label}>Rashi (Zodiac)</Text>
+                        <TextInput
+                          style={styles.input}
+                          placeholder="e.g. Karka (Cancer)"
+                          placeholderTextColor="#999"
+                          value={extended.rashi}
+                          onChangeText={(v) => updateExtended({ rashi: v })}
+                        />
+                        <Text style={styles.label}>Nakshatra</Text>
+                        <TextInput
+                          style={styles.input}
+                          placeholder="e.g. Punarvasu"
+                          placeholderTextColor="#999"
+                          value={extended.nakshatra}
+                          onChangeText={(v) => updateExtended({ nakshatra: v })}
+                        />
+                        <OptionChipsField
+                          label="Manglik Status"
+                          options={MANGLIK_OPTIONS}
+                          value={extended.manglik}
+                          onChange={(v) => updateExtended({ manglik: v })}
+                        />
+                      </View>
+                    )}
+                  </View>
 
-                  {photos.length < 5 && (
-                    <TouchableOpacity style={styles.addPhotoCard} onPress={handlePickPhoto}>
-                      <Text style={styles.addPhotoCardIcon}>+</Text>
-                      <Text style={styles.addPhotoCardText}>Add Photo</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
+                  <Text style={styles.label}>Contact Person (Optional)</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="e.g. Father / Sri Venkat Rao"
+                    placeholderTextColor="#999"
+                    value={extended.contact_person}
+                    onChangeText={(v) => updateExtended({ contact_person: v })}
+                  />
 
-              <TouchableOpacity
-                style={[styles.checkboxContainer, { marginTop: 16 }]}
-                onPress={() => setEulaAccepted(!eulaAccepted)}
-                activeOpacity={0.8}
-              >
-                <View style={[styles.checkbox, eulaAccepted && styles.checkboxChecked]}>
-                  {eulaAccepted && <Text style={styles.checkboxCheckmark}>✓</Text>}
+                  <Text style={styles.label}>Residential Address (Optional)</Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    placeholder="Candidate or family residential address..."
+                    placeholderTextColor="#999"
+                    value={extended.address}
+                    onChangeText={(v) => updateExtended({ address: v })}
+                    multiline
+                    numberOfLines={3}
+                  />
+
+                  <Text style={styles.label}>About Me (Bio & Interests)</Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    placeholder="Personality, lifestyle, passions, or hobbies..."
+                    placeholderTextColor="#999"
+                    value={extended.about_me}
+                    onChangeText={(v) => updateExtended({ about_me: v })}
+                    multiline
+                    numberOfLines={3}
+                  />
+
+                  <Text style={styles.label}>Partner Preferences</Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    placeholder="Describe who you are looking for (age, education, expectations)..."
+                    placeholderTextColor="#999"
+                    value={partnerPreferences}
+                    onChangeText={setPartnerPreferences}
+                    multiline
+                    numberOfLines={4}
+                  />
+
+                  {/* Profile Photos */}
+                  <View style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#EFEAE2' }}>
+                    <Text style={[styles.sectionTitle, { fontSize: 16, marginBottom: 4, textAlign: 'left' }]}>Profile Photos *</Text>
+                    <Text style={{ fontSize: 12, color: '#6B7280', marginBottom: 10 }}>
+                      Upload at least 1 photo (Max 5 photos). First image will be set as cover.
+                    </Text>
+
+                    <View style={{ backgroundColor: '#FFF7ED', padding: 12, borderRadius: 10, borderWidth: 1, borderColor: '#FFEDD5', marginBottom: 14, flexDirection: 'row', alignItems: 'center' }}>
+                      <Text style={{ fontSize: 18, marginRight: 8 }}>💡</Text>
+                      <Text style={{ flex: 1, fontSize: 12, color: '#9A3412', fontWeight: '500' }}>
+                        Profiles with photos receive up to 5x more response & connection requests!
+                      </Text>
+                    </View>
+
+                    <View style={styles.photoGrid}>
+                      {photos.map((uri, idx) => (
+                        <View key={idx} style={styles.photoWrapper}>
+                          <Image source={{ uri }} style={styles.photoThumb} />
+                          {idx === 0 && (
+                            <View style={styles.coverLabel}>
+                              <Text style={styles.coverLabelText}>COVER</Text>
+                            </View>
+                          )}
+                          <TouchableOpacity
+                            style={styles.removePhotoBtn}
+                            onPress={() => handleRemovePhoto(idx)}
+                          >
+                            <Text style={styles.removePhotoText}>✕</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ))}
+
+                      {photos.length < 5 && (
+                        <TouchableOpacity style={styles.addPhotoCard} onPress={handlePickPhoto}>
+                          <Text style={styles.addPhotoCardIcon}>+</Text>
+                          <Text style={styles.addPhotoCardText}>Add Photo</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    style={[styles.checkboxContainer, { marginTop: 16 }]}
+                    onPress={() => setEulaAccepted(!eulaAccepted)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.checkbox, eulaAccepted && styles.checkboxChecked]}>
+                      {eulaAccepted && <Text style={styles.checkboxCheckmark}>✓</Text>}
+                    </View>
+                    <Text style={styles.checkboxLabel}>
+                      I agree to the{' '}
+                      <Text
+                        style={{ textDecorationLine: 'underline', color: '#8B1E3F', fontWeight: 'bold' }}
+                        onPress={() => Linking.openURL('https://manapelli.in/terms')}
+                      >
+                        Terms of Use (EULA)
+                      </Text>{' '}
+                      &{' '}
+                      <Text
+                        style={{ textDecorationLine: 'underline', color: '#8B1E3F', fontWeight: 'bold' }}
+                        onPress={() => Linking.openURL('https://manapelli.in/privacy')}
+                      >
+                        Privacy Policy
+                      </Text>
+                      , and understand that ManaPelli has a zero-tolerance policy for objectionable content or abusive behavior.
+                    </Text>
+                  </TouchableOpacity>
                 </View>
-                <Text style={styles.checkboxLabel}>
-                  I agree to the{' '}
-                  <Text
-                    style={{ textDecorationLine: 'underline', color: '#8B1E3F', fontWeight: 'bold' }}
-                    onPress={() => router.push('/terms' as any)}
-                  >
-                    Terms of Use (EULA)
-                  </Text>{' '}
-                  &{' '}
-                  <Text
-                    style={{ textDecorationLine: 'underline', color: '#8B1E3F', fontWeight: 'bold' }}
-                    onPress={() => router.push('/privacy' as any)}
-                  >
-                    Privacy Policy
-                  </Text>
-                  , and understand that ManaPelli has a zero-tolerance policy for objectionable content or abusive behavior.
-                </Text>
-              </TouchableOpacity>
+              )}
 
               <View style={styles.btnRow}>
                 <TouchableOpacity style={styles.secondaryBtn} onPress={handlePrevStep}>
                   <Text style={styles.secondaryBtnText}>Back</Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.primaryBtn, { flex: 1, marginTop: 0 }]}
-                  onPress={handleSubmit}
-                  disabled={submitting}
-                >
-                  {submitting ? (
-                    <ActivityIndicator color="#fff" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>Submit Profile</Text>
-                  )}
-                </TouchableOpacity>
+                {detailsSection < 4 ? (
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { flex: 1, marginTop: 0 }]}
+                    onPress={() => {
+                      if (detailsSection === 1 && (!fullName.trim() || !dob || !phone.trim())) {
+                        Alert.alert('Details Required', 'Please fill in full name, date of birth, and phone number.');
+                        return;
+                      }
+                      if (detailsSection === 2 && (!currentPlace.trim() || !occupation.trim())) {
+                        Alert.alert('Details Required', 'Please fill in current city and occupation.');
+                        return;
+                      }
+                      setDetailsSection((detailsSection + 1) as 1 | 2 | 3 | 4);
+                    }}
+                  >
+                    <Text style={styles.primaryBtnText}>Next Section →</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { flex: 1, marginTop: 0 }]}
+                    onPress={handleSubmit}
+                    disabled={submitting}
+                  >
+                    {submitting ? (
+                      <ActivityIndicator color="#fff" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Submit Profile</Text>
+                    )}
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
           )}

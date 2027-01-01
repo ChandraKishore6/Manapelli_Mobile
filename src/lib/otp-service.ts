@@ -260,6 +260,14 @@ export type PublicProposalData = {
   occupation: string | null;
   current_place: string | null;
   community: string | null;
+  education?: string | null;
+  college?: string | null;
+  employer?: string | null;
+  height?: string | null;
+  marital_status?: string | null;
+  diet?: string | null;
+  religion?: string | null;
+  about_me?: string | null;
   bureau_name: string;
   signed_cover_url: string | null;
 };

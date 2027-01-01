@@ -910,7 +910,7 @@ Deno.serve(async (req: Request) => {
         const { data: profile } = await supabaseAdmin
           .from("profiles")
           .select(
-            "id, full_name, dob, gender, community, occupation, current_place, native_place, cover_image_path, status, bureaus(name)",
+            "id, full_name, dob, gender, community, occupation, current_place, native_place, cover_image_path, status, education, college, employer, height, marital_status, diet, religion, about_me, bureaus(name)",
           )
           .eq("id", profileId)
           .eq("status", "approved")
@@ -931,6 +931,7 @@ Deno.serve(async (req: Request) => {
           signedCoverUrl = signed?.signedUrl ?? null;
         }
 
+        // Safe non-PII public preview only (never expose phone, email, address, or contact_person)
         return jsonResponse({
           success: true,
           proposal: {
@@ -941,6 +942,14 @@ Deno.serve(async (req: Request) => {
             community: profile.community,
             occupation: profile.occupation,
             current_place: profile.current_place || profile.native_place,
+            education: profile.education ?? null,
+            college: profile.college ?? null,
+            employer: profile.employer ?? null,
+            height: profile.height ?? null,
+            marital_status: profile.marital_status ?? null,
+            diet: profile.diet ?? null,
+            religion: profile.religion ?? null,
+            about_me: profile.about_me ?? null,
             bureau_name: (profile.bureaus as { name?: string } | null)?.name || "ManaPelli Bureau",
             signed_cover_url: signedCoverUrl,
           },

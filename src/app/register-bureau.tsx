@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   ScrollView,
@@ -401,14 +402,14 @@ export default function RegisterBureauScreen({ onShowWelcome }: RegisterBureauPr
                 I agree to the{' '}
                 <Text
                   style={{ textDecorationLine: 'underline', color: '#8B1E3F', fontWeight: 'bold' }}
-                  onPress={() => router.push('/terms' as any)}
+                  onPress={() => Linking.openURL('https://manapelli.in/terms')}
                 >
                   Terms of Use (EULA)
                 </Text>{' '}
                 &{' '}
                 <Text
                   style={{ textDecorationLine: 'underline', color: '#8B1E3F', fontWeight: 'bold' }}
-                  onPress={() => router.push('/privacy' as any)}
+                  onPress={() => Linking.openURL('https://manapelli.in/privacy')}
                 >
                   Privacy Policy
                 </Text>
