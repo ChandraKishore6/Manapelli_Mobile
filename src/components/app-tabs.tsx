@@ -221,7 +221,11 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
               activeOpacity={0.8}
             >
               <Text style={styles.tabIcon}>🏠</Text>
-              <Text style={[styles.tabLabel, activeTabName === 'home' && styles.tabActiveText]}>
+              <Text
+                style={[styles.tabLabel, activeTabName === 'home' && styles.tabActiveText]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
                 Matches
               </Text>
             </TouchableOpacity>
@@ -234,7 +238,11 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
               <Text style={styles.tabIcon}>
                 {activeTabName === 'favorites' ? '💖' : '🤍'}
               </Text>
-              <Text style={[styles.tabLabel, activeTabName === 'favorites' && styles.tabActiveText]}>
+              <Text
+                style={[styles.tabLabel, activeTabName === 'favorites' && styles.tabActiveText]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
                 Favorites
               </Text>
             </TouchableOpacity>
@@ -245,7 +253,11 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
               activeOpacity={0.8}
             >
               <Text style={styles.tabIcon}>📸</Text>
-              <Text style={[styles.tabLabel, activeTabName === 'vendors' && styles.tabActiveText]}>
+              <Text
+                style={[styles.tabLabel, activeTabName === 'vendors' && styles.tabActiveText]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
                 Vendors
               </Text>
             </TouchableOpacity>
@@ -256,7 +268,11 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
               activeOpacity={0.8}
             >
               <Text style={styles.tabIcon}>👤</Text>
-              <Text style={[styles.tabLabel, activeTabName === 'profile' && styles.tabActiveText]}>
+              <Text
+                style={[styles.tabLabel, activeTabName === 'profile' && styles.tabActiveText]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
                 My Profile
               </Text>
             </TouchableOpacity>

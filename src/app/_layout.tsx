@@ -29,9 +29,15 @@ function parseDeepLink(url: string | null):
   if (!url) return null;
   try {
     const parsed = Linking.parse(url);
+    const host = (parsed.hostname || '').toLowerCase();
     const path = (parsed.path || '').replace(/^\/+/, '');
-    if (!path) return null;
-    const segments = path.split('/').filter(Boolean);
+    // Handle both https://manapelli.in/vendors/foo and custom scheme manapelli://vendors/foo
+    const rawCombined =
+      host && host !== 'manapelli.in' && host !== 'www.manapelli.in'
+        ? `${host}/${path}`
+        : path;
+    const segments = rawCombined.split('/').filter(Boolean);
+    if (segments.length === 0) return null;
     if (segments[0] === 'p' && segments[1]) {
       return { type: 'profile', id: segments[1] };
     }

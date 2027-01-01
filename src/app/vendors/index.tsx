@@ -17,6 +17,7 @@ import {
   VENDOR_BUDGET_OPTIONS,
   formatInrPrice,
   getVendorCategoryMeta,
+  resolveVendorImageUrl,
   type VendorRecord,
 } from '../../lib/vendor-constants';
 import { listPublicVendors } from '../../lib/vendor-service';
@@ -63,7 +64,13 @@ export default function VendorsScreen({ onBack, onSelectVendor }: VendorsScreenP
     [selectedCategory, cityQuery, searchText, maxPrice],
   );
 
+  const isFirstLoadRef = React.useRef(true);
   useEffect(() => {
+    if (isFirstLoadRef.current) {
+      isFirstLoadRef.current = false;
+      loadVendors(false);
+      return;
+    }
     const timer = setTimeout(() => {
       loadVendors(false);
     }, 220);
@@ -85,6 +92,7 @@ export default function VendorsScreen({ onBack, onSelectVendor }: VendorsScreenP
 
   const renderVendorCard = ({ item }: { item: VendorRecord }) => {
     const catMeta = getVendorCategoryMeta(item.category);
+    const coverUri = resolveVendorImageUrl(item.cover_image_url, item.cover_image_path);
     return (
       <TouchableOpacity
         style={styles.card}
@@ -92,9 +100,9 @@ export default function VendorsScreen({ onBack, onSelectVendor }: VendorsScreenP
         onPress={() => onSelectVendor?.(item.slug)}
       >
         <View style={styles.cardImageWrap}>
-          {item.cover_image_url ? (
+          {coverUri ? (
             <Image
-              source={{ uri: item.cover_image_url }}
+              source={{ uri: coverUri }}
               style={styles.cardImage}
               contentFit="cover"
               transition={200}

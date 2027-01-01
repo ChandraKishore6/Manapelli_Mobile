@@ -1138,7 +1138,7 @@ ${notes ? `📝 <b>Notes:</b> ${escapeHtml(notes)}\n` : ""}
         let query = supabaseAdmin
           .from("vendors")
           .select(
-            "id, category, business_name, slug, owner_name, email, phone, whatsapp, city, service_cities, travels_outstation, experience_years, starting_price, about, instagram_url, youtube_url, website_url, cover_image_url, cover_image_path, specialties, details, packages, status, is_verified, is_featured, created_at, approved_at",
+            "id, category, business_name, slug, owner_name, phone, whatsapp, city, service_cities, travels_outstation, experience_years, starting_price, about, instagram_url, youtube_url, website_url, cover_image_url, cover_image_path, specialties, details, packages, status, is_verified, is_featured, created_at, approved_at",
           )
           .eq("status", "approved")
           .order("is_featured", { ascending: false })
@@ -1211,7 +1211,7 @@ ${notes ? `📝 <b>Notes:</b> ${escapeHtml(notes)}\n` : ""}
         const { data: vendor, error: vErr } = await supabaseAdmin
           .from("vendors")
           .select(
-            "id, category, business_name, slug, owner_name, email, phone, whatsapp, city, service_cities, travels_outstation, experience_years, starting_price, about, instagram_url, youtube_url, website_url, cover_image_url, cover_image_path, specialties, details, packages, status, is_verified, is_featured, created_at, approved_at",
+            "id, category, business_name, slug, owner_name, phone, whatsapp, city, service_cities, travels_outstation, experience_years, starting_price, about, instagram_url, youtube_url, website_url, cover_image_url, cover_image_path, specialties, details, packages, status, is_verified, is_featured, created_at, approved_at",
           )
           .eq("slug", slug)
           .eq("status", "approved")

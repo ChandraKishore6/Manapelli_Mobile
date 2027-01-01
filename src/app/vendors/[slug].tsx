@@ -22,6 +22,7 @@ import {
   formatInrPrice,
   getVendorCategoryMeta,
   normalizeExternalUrl,
+  resolveVendorImageUrl,
   type VendorRecord,
 } from '../../lib/vendor-constants';
 import { getPublicVendorBySlug, submitVendorInquiry } from '../../lib/vendor-service';
@@ -65,8 +66,21 @@ export default function VendorDetailScreen({
   const [submitting, setSubmitting] = useState(false);
   const [inquirySent, setInquirySent] = useState(false);
 
+  // Prefill contact details if profile loads asynchronously after mount
+  useEffect(() => {
+    if (!profile) return;
+    setCustomerName((prev) => prev || profile.full_name || '');
+    setCustomerPhone((prev) => prev || profile.phone || '');
+    setCustomerEmail((prev) => prev || profile.email || '');
+  }, [profile?.id]);
+
   useEffect(() => {
     let active = true;
+    setActivePhotoIdx(0);
+    setFullscreenVisible(false);
+    setInquirySent(false);
+    setEventCity('');
+
     const load = async () => {
       if (!vendorSlug) {
         setErrorMsg('Vendor not found.');
@@ -85,7 +99,7 @@ export default function VendorDetailScreen({
         setVendor(null);
       } else {
         setVendor(data);
-        setEventCity((prev) => prev || data.city || '');
+        setEventCity(data.city || '');
       }
       setLoading(false);
     };
@@ -105,7 +119,9 @@ export default function VendorDetailScreen({
 
   const handleCall = () => {
     if (!vendor?.phone) return;
-    Linking.openURL(`tel:${vendor.phone}`).catch(() =>
+    const cleanTel = vendor.phone.replace(/[^0-9+]/g, '');
+    if (!cleanTel) return;
+    Linking.openURL(`tel:${cleanTel}`).catch(() =>
       Alert.alert('Unable to Call', 'Phone calling is not supported on this device.'),
     );
   };
@@ -160,11 +176,16 @@ export default function VendorDetailScreen({
     setMessage('');
   };
 
-  const images = (vendor?.images ?? []).filter((img) => Boolean(img.public_url));
+  const images = (vendor?.images ?? [])
+    .map((img) => ({
+      ...img,
+      resolvedUrl: resolveVendorImageUrl(img.public_url, img.storage_path),
+    }))
+    .filter((img) => Boolean(img.resolvedUrl));
   const currentHeroUrl =
     images.length > 0
-      ? images[Math.min(activePhotoIdx, images.length - 1)]?.public_url || null
-      : vendor?.cover_image_url || null;
+      ? images[Math.min(activePhotoIdx, images.length - 1)]?.resolvedUrl || null
+      : resolveVendorImageUrl(vendor?.cover_image_url, vendor?.cover_image_path);
   const catMeta = vendor ? getVendorCategoryMeta(vendor.category) : null;
 
   return (
@@ -258,7 +279,7 @@ export default function VendorDetailScreen({
                       activeOpacity={0.85}
                     >
                       <Image
-                        source={{ uri: img.public_url || '' }}
+                        source={{ uri: img.resolvedUrl || '' }}
                         style={styles.thumbImg}
                         contentFit="cover"
                       />
@@ -512,7 +533,14 @@ export default function VendorDetailScreen({
 
                   <View style={styles.twoCol}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.fieldLabel}>Event Date</Text>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={styles.fieldLabel}>Event Date</Text>
+                        {eventDate ? (
+                          <TouchableOpacity onPress={() => setEventDate('')} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: '#8B1E3F', marginTop: 6 }}>Clear</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
                       <TouchableOpacity
                         style={styles.input}
                         onPress={() => setShowDatePicker(true)}

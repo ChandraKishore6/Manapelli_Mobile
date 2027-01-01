@@ -41,7 +41,7 @@ export type VendorRecord = {
   business_name: string;
   slug: string;
   owner_name: string;
-  email: string | null;
+  email?: string | null;
   phone: string;
   whatsapp: string | null;
   city: string;
@@ -224,9 +224,24 @@ export function formatInrPrice(amount: number | null | undefined): string {
   return `₹${amount.toLocaleString('en-IN')}`;
 }
 
+export const VENDOR_STORAGE_PUBLIC_BASE =
+  'https://npvmvqminzgbuxibonta.supabase.co/storage/v1/object/public/vendor-images/';
+
+export function resolveVendorImageUrl(
+  publicUrl: string | null | undefined,
+  storagePath: string | null | undefined,
+): string | null {
+  const pub = (publicUrl ?? '').trim();
+  if (pub && /^https?:\/\//i.test(pub)) return pub;
+  const path = (storagePath ?? '').trim().replace(/^\/+/, '');
+  if (!path || path.includes('..')) return null;
+  return `${VENDOR_STORAGE_PUBLIC_BASE}${path}`;
+}
+
 export function normalizeExternalUrl(raw: string | null | undefined): string {
   const val = (raw ?? '').trim();
   if (!val) return '';
+  if (/^(javascript|data|vbscript|file):/i.test(val)) return '';
   if (/^https?:\/\//i.test(val)) return val;
   if (val.startsWith('@')) return `https://instagram.com/${val.slice(1)}`;
   return `https://${val}`;
@@ -238,6 +253,7 @@ export function buildWhatsappUrl(
 ): string | null {
   let digits = (rawPhone || '').replace(/\D/g, '');
   if (!digits) return null;
+  if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
   if (digits.length === 10) digits = `91${digits}`;
   const msg = encodeURIComponent(
     `Hi ${businessName}, I found your profile on ManaPelli and would like to know your availability & packages.`,
