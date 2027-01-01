@@ -87,6 +87,7 @@ export default function RegisterProfileScreen({
   const [loadingBureaus, setLoadingBureaus] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [wasAutoApproved, setWasAutoApproved] = useState(false);
   const [eulaAccepted, setEulaAccepted] = useState(false);
   const [allowCrossBureau, setAllowCrossBureau] = useState(true);
 
@@ -527,6 +528,9 @@ export default function RegisterProfileScreen({
         if (!extRes.success) {
           console.warn('Extended profile update warning:', extRes.error);
         }
+        if (extRes.autoApproved) {
+          setWasAutoApproved(true);
+        }
 
         // Trigger instant Telegram admin alert asynchronously
         notifyNewProfileAlert(profileId);
@@ -548,14 +552,19 @@ export default function RegisterProfileScreen({
           <View style={styles.successBadge}>
             <Text style={styles.successBadgeIcon}>✓</Text>
           </View>
-          <Text style={styles.successTitle}>Profile Submitted!</Text>
+          <Text style={styles.successTitle}>
+            {wasAutoApproved ? 'Profile Approved & Active!' : 'Profile Submitted!'}
+          </Text>
           <Text style={styles.successDescription}>
-            Your profile details have been sent to your selected bureau for review. 
-            Verification typically takes up to 24 hours.
+            {wasAutoApproved
+              ? 'Your bureau has auto-approval enabled, so your profile is now live and ready.'
+              : 'Your profile details have been sent to your selected bureau for review. Verification typically takes up to 24 hours.'}
           </Text>
           <View style={styles.infoBox}>
             <Text style={styles.infoBoxText}>
-              Once approved, your credentials will be activated and you can sign in to view community matches.
+              {wasAutoApproved
+                ? 'You can sign in right now using your verified email address and password.'
+                : 'Once approved, your credentials will be activated and you can sign in to view community matches.'}
             </Text>
           </View>
           <TouchableOpacity style={styles.primaryBtn} onPress={onShowLogin}>

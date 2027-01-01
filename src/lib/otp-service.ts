@@ -224,8 +224,12 @@ export async function updatePendingProfileExtended(
   profileId: string,
   email: string,
   fields: Record<string, unknown>,
-): Promise<{ success: boolean; error?: string }> {
-  const { data, error } = await invokePublicAction<{ success: boolean; error?: string }>({
+): Promise<{ success: boolean; autoApproved?: boolean; error?: string }> {
+  const { data, error } = await invokePublicAction<{
+    success: boolean;
+    autoApproved?: boolean;
+    error?: string;
+  }>({
     action: 'update_pending_profile_extended',
     profileId,
     email: email.trim().toLowerCase(),
@@ -234,7 +238,7 @@ export async function updatePendingProfileExtended(
   if (error || !data?.success) {
     return { success: false, error: error || data?.error || 'Failed to save extended fields' };
   }
-  return { success: true };
+  return { success: true, autoApproved: Boolean(data.autoApproved) };
 }
 
 export async function setPendingBureauAllCommunities(

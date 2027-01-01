@@ -801,7 +801,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: existing } = await supabaseAdmin
           .from("profiles")
-          .select("id, status, user_id, email, created_at")
+          .select("id, bureau_id, full_name, status, user_id, email, last_password, created_at")
           .eq("id", profileId)
           .maybeSingle();
 
@@ -855,18 +855,89 @@ Deno.serve(async (req: Request) => {
         for (const [k, v] of Object.entries(fields)) {
           if (allowedKeys.has(k)) updatePayload[k] = v;
         }
-        if (Object.keys(updatePayload).length === 0) {
-          return jsonResponse({ success: true });
+        if (Object.keys(updatePayload).length > 0) {
+          updatePayload.updated_at = new Date().toISOString();
+          const { error: uErr } = await supabaseAdmin
+            .from("profiles")
+            .update(updatePayload)
+            .eq("id", profileId);
+
+          if (uErr) return jsonResponse({ success: false, error: uErr.message });
         }
-        updatePayload.updated_at = new Date().toISOString();
 
-        const { error: uErr } = await supabaseAdmin
-          .from("profiles")
-          .update(updatePayload)
-          .eq("id", profileId);
+        // Honor bureau auto_approve_profiles setting for new self-registrations
+        let autoApproved = false;
+        const { data: bureauRow } = await supabaseAdmin
+          .from("bureaus")
+          .select("auto_approve_profiles")
+          .eq("id", existing.bureau_id)
+          .maybeSingle();
 
-        if (uErr) return jsonResponse({ success: false, error: uErr.message });
-        return jsonResponse({ success: true });
+        const targetEmail = existing.email?.trim().toLowerCase() || "";
+        const regPassword = existing.last_password?.trim() || "";
+        if (bureauRow?.auto_approve_profiles && targetEmail && regPassword.length >= 6) {
+          let authUserId: string | null = null;
+          const { data: created, error: cErr } = await supabaseAdmin.auth.admin.createUser({
+            email: targetEmail,
+            password: regPassword,
+            email_confirm: true,
+          });
+          if (cErr) {
+            const matchUser = await findAuthUserByEmail(supabaseAdmin, targetEmail);
+            if (matchUser) {
+              authUserId = matchUser.id;
+              await supabaseAdmin.auth.admin.updateUserById(authUserId, {
+                password: regPassword,
+                email_confirm: true,
+              });
+            }
+          } else {
+            authUserId = created.user?.id ?? null;
+          }
+
+          if (authUserId) {
+            const { data: existingRole } = await supabaseAdmin
+              .from("user_roles")
+              .select("id")
+              .eq("user_id", authUserId)
+              .eq("role", "user")
+              .is("bureau_id", null)
+              .limit(1)
+              .maybeSingle();
+            if (!existingRole) {
+              await supabaseAdmin
+                .from("user_roles")
+                .insert({ user_id: authUserId, role: "user", bureau_id: null });
+            }
+
+            const { error: apErr } = await supabaseAdmin
+              .from("profiles")
+              .update({
+                status: "approved",
+                approved_at: new Date().toISOString(),
+                user_id: authUserId,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", profileId);
+
+            if (!apErr) {
+              autoApproved = true;
+              const firstName = escapeHtml((existing.full_name || "Member").split(" ")[0]);
+              sendEmail(
+                targetEmail,
+                "Welcome to ManaPelli — Your Account is Active!",
+                `<div style="font-family:'Segoe UI',Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+                  <h1 style="color:#8B1E3F;margin:0 0 12px;">Welcome, ${firstName}! 🎉</h1>
+                  <p style="color:#334155;font-size:15px;line-height:1.5;">Your profile has been automatically approved and your account is now active on ManaPelli.</p>
+                  <p style="color:#334155;font-size:14px;"><strong>Login Email:</strong> ${escapeHtml(targetEmail)}</p>
+                  <p style="color:#64748b;font-size:13px;">Sign in using the password you chose during registration.</p>
+                </div>`,
+              ).catch(() => {});
+            }
+          }
+        }
+
+        return jsonResponse({ success: true, autoApproved });
       }
 
       case "set_pending_bureau_all_communities": {
