@@ -26,6 +26,7 @@ import {
   sendRegistrationOtp,
   verifyRegistrationOtp,
 } from '../lib/otp-service';
+import { uploadImageToBucket } from '../lib/image-upload';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
 
 interface Community {
@@ -432,59 +433,20 @@ export default function RegisterProfileScreen({
 
       const profileId = generateUUID();
 
-      // 1. Upload photos first (if any)
+      // 1. Upload photos first (if any) with accurate MIME type
       const uploadedPaths: string[] = [];
       for (let i = 0; i < photos.length; i++) {
         const photoUri = photos[i];
-        
-        try {
-          const arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            xhr.onload = function () {
-              const reader = new FileReader();
-              reader.onloadend = function () {
-                try {
-                  const result = reader.result as string;
-                  const base64Data = result.split(',')[1];
-                  const binaryString = atob(base64Data);
-                  const bytes = new Uint8Array(binaryString.length);
-                  for (let j = 0; j < binaryString.length; j++) {
-                    bytes[j] = binaryString.charCodeAt(j);
-                  }
-                  resolve(bytes.buffer);
-                } catch (err) {
-                  reject(err);
-                }
-              };
-              reader.onerror = reject;
-              reader.readAsDataURL(xhr.response);
-            };
-            xhr.onerror = reject;
-            xhr.responseType = "blob";
-            xhr.open("GET", photoUri, true);
-            xhr.send(null);
-          });
-
-          const fileExt = photoUri.split('.').pop()?.toLowerCase() || 'jpg';
-          const filename = `${Math.random().toString(36).substring(7)}.${fileExt}`;
-          const storagePath = `${profileId}/${filename}`;
-
-          const { error: uploadError } = await supabase.storage
-            .from('profile-images')
-            .upload(storagePath, arrayBuffer, {
-              contentType: 'image/jpeg',
-              cacheControl: '3600',
-            });
-
-          if (uploadError) {
-            console.error('Failed to upload photo:', uploadError.message);
-            Alert.alert('Upload Error', `Failed to upload photo: ${uploadError.message}`);
-          } else {
-            uploadedPaths.push(storagePath);
-          }
-        } catch (err: any) {
-          console.error('Photo reading error:', err);
-          Alert.alert('Photo Error', `Failed to process image: ${err.message || err}`);
+        const { path: uploadedPath, error: uploadError } = await uploadImageToBucket(
+          'profile-images',
+          profileId,
+          photoUri,
+        );
+        if (uploadError) {
+          console.error('Failed to upload photo:', uploadError);
+          Alert.alert('Upload Error', `Failed to upload photo: ${uploadError}`);
+        } else if (uploadedPath) {
+          uploadedPaths.push(uploadedPath);
         }
       }
 
@@ -521,6 +483,9 @@ export default function RegisterProfileScreen({
             .from('profiles')
             .update({
               allow_cross_bureau: allowCrossBureau,
+              community_other: selectedCommunityName?.toLowerCase().includes('other')
+                ? communityOther.trim() || null
+                : null,
               height: height || null,
               salary_currency: salaryCurrency || 'INR',
               father_name: fatherName || null,

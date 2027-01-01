@@ -18,6 +18,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { notifyCommunityRequestAlert } from '../lib/otp-service';
+import { uploadImageToBucket } from '../lib/image-upload';
 
 interface Community {
   id: string;
@@ -162,60 +163,19 @@ export default function RegisterBureauScreen({ onShowWelcome }: RegisterBureauPr
 
     setSubmitting(true);
     try {
-      let uploadedLogoPath = null;
+      let uploadedLogoPath: string | null = null;
       if (logoUri) {
-        try {
-          const arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            xhr.onload = function () {
-              const reader = new FileReader();
-              reader.onloadend = function () {
-                try {
-                  const result = reader.result as string;
-                  const base64Data = result.split(',')[1];
-                  const binaryString = atob(base64Data);
-                  const bytes = new Uint8Array(binaryString.length);
-                  for (let j = 0; j < binaryString.length; j++) {
-                    bytes[j] = binaryString.charCodeAt(j);
-                  }
-                  resolve(bytes.buffer);
-                } catch (err) {
-                  reject(err);
-                }
-              };
-              reader.onerror = reject;
-              reader.readAsDataURL(xhr.response);
-            };
-            xhr.onerror = reject;
-            xhr.responseType = "blob";
-            xhr.open("GET", logoUri, true);
-            xhr.send(null);
-          });
-          
-          const fileExt = logoUri.split('.').pop()?.toLowerCase() || 'jpg';
-          const filename = `${Math.random().toString(36).substring(7)}.${fileExt}`;
-          const storagePath = `logos/${filename}`;
-
-          const { error: uploadError } = await supabase.storage
-            .from('bureau-logos')
-            .upload(storagePath, arrayBuffer, {
-              contentType: 'image/jpeg',
-              cacheControl: '3600',
-            });
-
-          if (uploadError) {
-            console.error('Failed to upload bureau logo:', uploadError.message);
-            Alert.alert('Upload Error', `Failed to upload logo: ${uploadError.message}`);
-          } else {
-            // Store the full public URL so it loads everywhere without conversion
-            const { data: publicUrlData } = supabase.storage
-              .from('bureau-logos')
-              .getPublicUrl(storagePath);
-            uploadedLogoPath = publicUrlData?.publicUrl || storagePath;
-          }
-        } catch (err: any) {
-          console.error('Logo reading error:', err);
-          Alert.alert('Logo Error', `Failed to process logo image: ${err.message || err}`);
+        const { path: storagePath, error: uploadError } = await uploadImageToBucket(
+          'bureau-logos',
+          'pending',
+          logoUri,
+        );
+        if (uploadError) {
+          console.error('Failed to upload bureau logo:', uploadError);
+          Alert.alert('Upload Error', `Failed to upload logo: ${uploadError}`);
+        } else if (storagePath) {
+          // Store normalized storage path (matching website uploadBureauLogoPublic)
+          uploadedLogoPath = storagePath;
         }
       }
 

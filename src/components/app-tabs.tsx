@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Notifications from 'expo-notifications';
 
 import HomeScreen from '../app/index';
 import MyProfileScreen from '../app/explore';
@@ -27,7 +27,32 @@ export type NavRoute =
   | { screen: 'views' }
   | { screen: 'profile_detail'; profileId: string };
 
-export default function AppTabs() {
+interface AppTabsProps {
+  pendingDeepLink?: NavRoute | null;
+  onDeepLinkHandled?: () => void;
+}
+
+function parseNotificationRoute(data: Record<string, any> | undefined): NavRoute | null {
+  if (!data?.screen) return null;
+  if (data.screen === 'chat_detail' && typeof data.peerProfileId === 'string') {
+    return { screen: 'chat_detail', peerProfileId: data.peerProfileId };
+  }
+  if (data.screen === 'interests') {
+    return { screen: 'interests' };
+  }
+  if (data.screen === 'profile_detail' && typeof data.profileId === 'string') {
+    return { screen: 'profile_detail', profileId: data.profileId };
+  }
+  if (data.screen === 'chats') {
+    return { screen: 'chats' };
+  }
+  if (data.screen === 'views') {
+    return { screen: 'views' };
+  }
+  return null;
+}
+
+export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsProps = {}) {
   const [navStack, setNavStack] = useState<NavRoute[]>([{ screen: 'home' }]);
   const insets = useSafeAreaInsets();
 
@@ -35,8 +60,52 @@ export default function AppTabs() {
   const isRootTab = navStack.length === 1;
 
   const pushScreen = (route: NavRoute) => {
-    setNavStack((prev) => [...prev, route]);
+    setNavStack((prev) => {
+      const top = prev[prev.length - 1];
+      if (
+        top &&
+        top.screen === route.screen &&
+        JSON.stringify(top) === JSON.stringify(route)
+      ) {
+        return prev;
+      }
+      return [...prev, route];
+    });
   };
+
+  // Handle incoming deep link route forwarded from _layout.tsx
+  useEffect(() => {
+    if (pendingDeepLink) {
+      pushScreen(pendingDeepLink);
+      onDeepLinkHandled?.();
+    }
+  }, [pendingDeepLink]);
+
+  // Handle push notification taps (both warm foreground/background & cold launch)
+  useEffect(() => {
+    const handleResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const data = response.notification.request.content.data as Record<string, any> | undefined;
+      const target = parseNotificationRoute(data);
+      if (target) {
+        pushScreen(target);
+      }
+    };
+
+    Notifications.getLastNotificationResponseAsync()
+      .then((res) => handleResponse(res))
+      .catch(() => {});
+
+    const responseSub = Notifications.addNotificationResponseReceivedListener(handleResponse);
+    const receivedSub = Notifications.addNotificationReceivedListener(() => {
+      // Foreground notification presentation is handled by setNotificationHandler in notifications.ts
+    });
+
+    return () => {
+      responseSub.remove();
+      receivedSub.remove();
+    };
+  }, []);
 
   const popScreen = () => {
     setNavStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));

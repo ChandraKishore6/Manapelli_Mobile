@@ -187,6 +187,39 @@ export async function checkDuplicatePhone(rawPhone: string): Promise<boolean> {
   return Boolean(data?.exists);
 }
 
+export async function resolveLoginIdentifier(identifier: string): Promise<string> {
+  const raw = (identifier || '').trim();
+  if (!raw) return '';
+  const { data } = await invokePublicAction<{ success: boolean; resolvedEmail?: string }>({
+    action: 'resolve_login_identifier',
+    identifier: raw,
+  });
+  return data?.resolvedEmail || (raw.includes('@') ? raw.toLowerCase() : raw);
+}
+
+export type LoginAccountNotice = {
+  status: 'pending' | 'rejected';
+  title: string;
+  message: string;
+};
+
+export async function checkLoginAccountStatus(
+  identifier: string,
+  portal: 'user' | 'bureau_admin' | 'master_admin',
+): Promise<LoginAccountNotice | null> {
+  const raw = (identifier || '').trim();
+  if (!raw || portal === 'master_admin') return null;
+  const { data } = await invokePublicAction<{
+    success: boolean;
+    notice?: LoginAccountNotice | null;
+  }>({
+    action: 'check_login_account_status',
+    identifier: raw,
+    portal,
+  });
+  return data?.notice || null;
+}
+
 export function notifyNewProfileAlert(profileId: string): void {
   invokePublicAction({
     action: 'notify_new_profile',

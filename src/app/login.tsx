@@ -15,15 +15,29 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { SupportModal } from '../components/support-modal';
-import { sendForgotPasswordOtp, resetPasswordWithOtp } from '../lib/otp-service';
+import {
+  checkLoginAccountStatus,
+  resetPasswordWithOtp,
+  resolveLoginIdentifier,
+  sendForgotPasswordOtp,
+  type LoginAccountNotice,
+} from '../lib/otp-service';
+
+type PortalType = 'user' | 'bureau_admin' | 'master_admin';
 
 interface LoginScreenProps {
-  portalType: 'user' | 'bureau_admin' | 'master_admin';
+  portalType: PortalType;
   onShowWelcome: () => void;
   onShowRegister: () => void;
+  onChangePortal?: (portal: PortalType) => void;
 }
 
-export default function LoginScreen({ portalType, onShowWelcome, onShowRegister }: LoginScreenProps) {
+export default function LoginScreen({
+  portalType,
+  onShowWelcome,
+  onShowRegister,
+  onChangePortal,
+}: LoginScreenProps) {
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,6 +45,11 @@ export default function LoginScreen({ portalType, onShowWelcome, onShowRegister 
   const [showPassword, setShowPassword] = useState(false);
   const [supportVisible, setSupportVisible] = useState(false);
   const [forgotVisible, setForgotVisible] = useState(false);
+  const [accountNotice, setAccountNotice] = useState<LoginAccountNotice | null>(null);
+
+  useEffect(() => {
+    setAccountNotice(null);
+  }, [portalType]);
 
   const getThemeColor = () => {
     if (portalType === 'bureau_admin') return '#1B365D';
@@ -50,20 +69,36 @@ export default function LoginScreen({ portalType, onShowWelcome, onShowRegister 
   };
 
   const handleLogin = async () => {
-    if (!email || !password) {
+    const rawIdentifier = email.trim();
+    if (!rawIdentifier || !password) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
 
     setLoading(true);
+    setAccountNotice(null);
     try {
+      // Resolve email OR phone number cleanly (and auto-heal mismatched auth identifiers)
+      const resolvedEmail = await resolveLoginIdentifier(rawIdentifier);
+      if (!resolvedEmail) {
+        Alert.alert('Login Failed', 'Please enter a valid email address or mobile number.');
+        setLoading(false);
+        return;
+      }
+
       const { data, error } = await supabase.auth.signInWithPassword({
-        email,
+        email: resolvedEmail,
         password,
       });
 
       if (error) {
-        Alert.alert('Login Failed', error.message);
+        // Check if this user/bureau is pending or rejected and show a friendly status notice
+        const notice = await checkLoginAccountStatus(rawIdentifier, portalType);
+        if (notice) {
+          setAccountNotice(notice);
+        } else {
+          Alert.alert('Login Failed', error.message);
+        }
         setLoading(false);
         return;
       }
@@ -82,17 +117,22 @@ export default function LoginScreen({ portalType, onShowWelcome, onShowRegister 
           Alert.alert('Access Error', 'Failed to verify account permissions.');
           await supabase.auth.signOut();
         } else if (!roles || roles.length === 0) {
-          // Fetch their actual role to show in the error message
+          // Fetch their actual role to show a clear message
           const { data: anyRole } = await supabase
             .from('user_roles')
             .select('role')
             .eq('user_id', data.user.id)
             .limit(1);
           const roleName = anyRole && anyRole.length > 0 ? anyRole[0].role : 'none';
-          Alert.alert(
-            'Access Denied',
-            `This account is registered as: ${roleName}. You cannot log in to the ${getPortalTitle()} portal.`
-          );
+          const notice = await checkLoginAccountStatus(rawIdentifier, portalType);
+          if (notice) {
+            setAccountNotice(notice);
+          } else {
+            Alert.alert(
+              'Access Denied',
+              `This account is registered as: ${roleName}. You cannot log in to the ${getPortalTitle()} portal.`
+            );
+          }
           await supabase.auth.signOut();
         }
       }
@@ -133,17 +173,95 @@ export default function LoginScreen({ portalType, onShowWelcome, onShowRegister 
           </View>
 
           <View style={styles.formContainer}>
+            {/* In-screen portal switcher (matching website auth.tsx) */}
+            {onChangePortal && (
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 18 }}>
+                {(portalType === 'master_admin'
+                  ? (['user', 'bureau_admin', 'master_admin'] as PortalType[])
+                  : (['user', 'bureau_admin'] as PortalType[])
+                ).map((kind) => {
+                  const active = portalType === kind;
+                  const label =
+                    kind === 'user' ? '👤 Member' : kind === 'bureau_admin' ? '🏢 Bureau' : '🛡️ Master';
+                  return (
+                    <TouchableOpacity
+                      key={kind}
+                      onPress={() => onChangePortal(kind)}
+                      activeOpacity={0.8}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                        borderWidth: 1.5,
+                        borderColor: active ? getThemeColor() : '#E5DCD0',
+                        backgroundColor: active ? getThemeColor() : '#FAF7F2',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: '700',
+                          color: active ? '#FFFFFF' : '#5E4F52',
+                        }}
+                      >
+                        {label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+
             <Text style={styles.sectionTitle}>{getPortalTitle()}</Text>
+
+            {/* Friendly Pending / Rejected status notice */}
+            {accountNotice && (
+              <View
+                style={{
+                  backgroundColor: accountNotice.status === 'pending' ? '#FFFBEB' : '#FEF2F2',
+                  borderColor: accountNotice.status === 'pending' ? '#FCD34D' : '#FCA5A5',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  padding: 14,
+                  marginBottom: 16,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: '700',
+                    color: accountNotice.status === 'pending' ? '#92400E' : '#991B1B',
+                    marginBottom: 4,
+                  }}
+                >
+                  {accountNotice.status === 'pending' ? '⏳ ' : '⚠️ '}
+                  {accountNotice.title}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 13,
+                    lineHeight: 19,
+                    color: accountNotice.status === 'pending' ? '#78350F' : '#7F1D1D',
+                  }}
+                >
+                  {accountNotice.message}
+                </Text>
+              </View>
+            )}
             
-            <Text style={styles.label}>Email Address</Text>
+            <Text style={styles.label}>Email or Mobile Number</Text>
             <TextInput
               style={styles.input}
-              placeholder="Enter your email"
+              placeholder="Enter email or 10-digit phone number"
               placeholderTextColor="#999"
               value={email}
-              onChangeText={setEmail}
+              onChangeText={(val) => {
+                setEmail(val);
+                if (accountNotice) setAccountNotice(null);
+              }}
               autoCapitalize="none"
-              keyboardType="email-address"
+              keyboardType="default"
               autoComplete="email"
             />
 

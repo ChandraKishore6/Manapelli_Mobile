@@ -20,6 +20,7 @@ import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import { SupportModal } from '../components/support-modal';
 import { HEIGHT_OPTIONS, POPULAR_CURRENCIES, formatSalary, getCurrencySymbol } from '../lib/formatters';
+import { uploadImageToBucket } from '../lib/image-upload';
 
 const STORAGE_URL = 'https://npvmvqminzgbuxibonta.supabase.co/storage/v1/object/public/profile-images/';
 
@@ -295,42 +296,16 @@ export default function MyProfileScreen() {
 
     setUploadingPhoto(true);
     try {
-      const uri = result.assets[0].uri;
-      const arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.onload = function () {
-          const reader = new FileReader();
-          reader.onloadend = function () {
-            try {
-              const res = reader.result as string;
-              const base64Data = res.split(',')[1];
-              const binaryString = atob(base64Data);
-              const bytes = new Uint8Array(binaryString.length);
-              for (let j = 0; j < binaryString.length; j++) {
-                bytes[j] = binaryString.charCodeAt(j);
-              }
-              resolve(bytes.buffer);
-            } catch (err) { reject(err); }
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(xhr.response);
-        };
-        xhr.onerror = reject;
-        xhr.responseType = 'blob';
-        xhr.open('GET', uri, true);
-        xhr.send(null);
-      });
+      const asset = result.assets[0];
+      const { path: storagePath, error: uploadError } = await uploadImageToBucket(
+        'profile-images',
+        `${profile.bureau_id}/${profile.id}`,
+        asset.uri,
+        asset.mimeType,
+      );
 
-      const fileExt = uri.split('.').pop()?.toLowerCase() || 'jpg';
-      const filename = `${Math.random().toString(36).substring(7)}.${fileExt}`;
-      const storagePath = `${profile.bureau_id}/${profile.id}/${filename}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('profile-images')
-        .upload(storagePath, arrayBuffer, { contentType: 'image/jpeg', cacheControl: '3600' });
-
-      if (uploadError) {
-        Alert.alert('Upload Failed', uploadError.message);
+      if (uploadError || !storagePath) {
+        Alert.alert('Upload Failed', uploadError || 'Could not upload photo.');
         return;
       }
 

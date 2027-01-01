@@ -27,6 +27,7 @@ import {
   rejectProfileViaEdge,
 } from '../lib/admin-service';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
+import { resolveBureauLogoUrl, uploadImageToBucket } from '../lib/image-upload';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -241,7 +242,8 @@ export default function BureauDashboard() {
         setBureauLocation(bureauData.location || '');
         setBureauAbout(bureauData.about_us || '');
         setBureauPhone(bureauData.contact_phone || '');
-        setBureauLogoUrl(bureauData.logo_url || null);
+        const resolvedLogo = await resolveBureauLogoUrl(bureauData.logo_url);
+        setBureauLogoUrl(resolvedLogo);
         setServesAllCommunities(!!bureauData.serves_all_communities);
       }
 
@@ -384,51 +386,19 @@ export default function BureauDashboard() {
         return v.toString(16);
       });
 
-      // Upload photos first using ArrayBuffer method
+      // Upload photos first with accurate MIME type
       const uploadedPaths: string[] = [];
       for (const photoUri of newMemPhotos) {
-        try {
-          const arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            xhr.onload = function () {
-              const reader = new FileReader();
-              reader.onloadend = function () {
-                try {
-                  const result = reader.result as string;
-                  const base64Data = result.split(',')[1];
-                  const binaryString = atob(base64Data);
-                  const bytes = new Uint8Array(binaryString.length);
-                  for (let j = 0; j < binaryString.length; j++) {
-                    bytes[j] = binaryString.charCodeAt(j);
-                  }
-                  resolve(bytes.buffer);
-                } catch (err) { reject(err); }
-              };
-              reader.onerror = reject;
-              reader.readAsDataURL(xhr.response);
-            };
-            xhr.onerror = reject;
-            xhr.responseType = 'blob';
-            xhr.open('GET', photoUri, true);
-            xhr.send(null);
-          });
-
-          const fileExt = photoUri.split('.').pop()?.toLowerCase() || 'jpg';
-          const filename = `${Math.random().toString(36).substring(7)}.${fileExt}`;
-          const storagePath = `${profileId}/${filename}`;
-
-          const { error: uploadError } = await supabase.storage
-            .from('profile-images')
-            .upload(storagePath, arrayBuffer, { contentType: 'image/jpeg', cacheControl: '3600' });
-
-          if (uploadError) {
-            console.error('Photo upload failed:', uploadError.message);
-            Alert.alert('Upload Error', `Failed to upload photo: ${uploadError.message}`);
-          } else {
-            uploadedPaths.push(storagePath);
-          }
-        } catch (err: any) {
-          console.error('Photo read error:', err);
+        const { path: storagePath, error: uploadError } = await uploadImageToBucket(
+          'profile-images',
+          profileId,
+          photoUri,
+        );
+        if (uploadError) {
+          console.error('Photo upload failed:', uploadError);
+          Alert.alert('Upload Error', `Failed to upload photo: ${uploadError}`);
+        } else if (storagePath) {
+          uploadedPaths.push(storagePath);
         }
       }
 
@@ -762,20 +732,22 @@ export default function BureauDashboard() {
                 onPress={async () => {
                   const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, aspect: [1, 1], quality: 0.8 });
                   if (!res.canceled && res.assets && res.assets.length > 0) {
-                    const uri = res.assets[0].uri;
+                    const asset = res.assets[0];
                     setUploadingLogo(true);
                     try {
-                      const response = await fetch(uri);
-                      const blob = await response.blob();
-                      const fileExt = uri.split('.').pop()?.toLowerCase() || 'jpg';
-                      const filename = `${bureauId}_${Date.now()}.${fileExt}`;
-                      const path = `logos/${filename}`;
-                      const { error: upErr } = await supabase.storage.from('bureau-logos').upload(path, blob, { contentType: 'image/jpeg' });
-                      if (!upErr) {
-                        const { data: pUrl } = supabase.storage.from('bureau-logos').getPublicUrl(path);
-                        const url = pUrl?.publicUrl || path;
-                        setBureauLogoUrl(url);
-                        await supabase.from('bureaus').update({ logo_url: url }).eq('id', bureauId);
+                      const { path: storagePath, error: upErr } = await uploadImageToBucket(
+                        'bureau-logos',
+                        'admin',
+                        asset.uri,
+                        asset.mimeType,
+                      );
+                      if (upErr || !storagePath) {
+                        Alert.alert('Error', upErr || 'Failed to upload logo.');
+                      } else {
+                        // Store normalized storage path (matching website uploadBureauLogoAdmin)
+                        await supabase.from('bureaus').update({ logo_url: storagePath }).eq('id', bureauId);
+                        const signedLogo = await resolveBureauLogoUrl(storagePath);
+                        setBureauLogoUrl(signedLogo || asset.uri);
                         Alert.alert('Logo Updated', 'Bureau logo saved successfully!');
                       }
                     } catch (e: any) {

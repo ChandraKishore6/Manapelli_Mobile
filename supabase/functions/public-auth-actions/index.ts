@@ -611,6 +611,186 @@ Deno.serve(async (req: Request) => {
         });
       }
 
+      case "resolve_login_identifier": {
+        const raw = String(body?.identifier ?? "").trim();
+        if (!raw) return jsonResponse({ success: true, resolvedEmail: "" });
+
+        if (raw.includes("@")) {
+          const emailLower = raw.toLowerCase();
+          try {
+            const { data: matchedProfile } = await supabaseAdmin
+              .from("profiles")
+              .select("user_id, email")
+              .ilike("email", emailLower)
+              .not("user_id", "is", null)
+              .limit(1)
+              .maybeSingle();
+            if (matchedProfile?.user_id) {
+              const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(
+                matchedProfile.user_id,
+              );
+              if (authUser?.user?.email && authUser.user.email.toLowerCase() !== emailLower) {
+                await supabaseAdmin.auth.admin.updateUserById(matchedProfile.user_id, {
+                  email: emailLower,
+                  email_confirm: true,
+                });
+              }
+            }
+          } catch (e) {
+            console.warn("[resolve_login_identifier] Email sync warning:", e);
+          }
+          return jsonResponse({ success: true, resolvedEmail: emailLower });
+        }
+
+        const normalizedPhone = normalizePhoneNumber(raw);
+        if (!normalizedPhone) return jsonResponse({ success: true, resolvedEmail: raw });
+
+        const { data: profile } = await supabaseAdmin
+          .from("profiles")
+          .select("email, user_id")
+          .not("user_id", "is", null)
+          .filter("phone", "ilike", `%${normalizedPhone}%`)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (profile?.user_id) {
+          const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(profile.user_id);
+          if (authUser?.user?.email) {
+            if (profile.email && authUser.user.email.toLowerCase() !== profile.email.toLowerCase()) {
+              try {
+                await supabaseAdmin.auth.admin.updateUserById(profile.user_id, {
+                  email: profile.email.toLowerCase(),
+                  email_confirm: true,
+                });
+                return jsonResponse({ success: true, resolvedEmail: profile.email.toLowerCase() });
+              } catch {
+                return jsonResponse({ success: true, resolvedEmail: authUser.user.email });
+              }
+            }
+            return jsonResponse({ success: true, resolvedEmail: authUser.user.email });
+          }
+          if (profile.email) {
+            return jsonResponse({ success: true, resolvedEmail: profile.email.toLowerCase() });
+          }
+        }
+
+        const { data: bureau } = await supabaseAdmin
+          .from("bureaus")
+          .select("id, contact_email, pending_admin_email, admin_user_id")
+          .filter("contact_phone", "ilike", `%${normalizedPhone}%`)
+          .limit(1)
+          .maybeSingle();
+
+        if (bureau) {
+          if (bureau.admin_user_id) {
+            const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(
+              bureau.admin_user_id,
+            );
+            if (authUser?.user?.email) {
+              return jsonResponse({ success: true, resolvedEmail: authUser.user.email });
+            }
+          }
+          const fallbackEmail =
+            bureau.pending_admin_email?.trim().toLowerCase() ||
+            bureau.contact_email?.trim().toLowerCase() ||
+            `${normalizedPhone}@phone.manapelli.in`;
+          return jsonResponse({ success: true, resolvedEmail: fallbackEmail });
+        }
+
+        return jsonResponse({
+          success: true,
+          resolvedEmail: `${normalizedPhone}@phone.manapelli.in`,
+        });
+      }
+
+      case "check_login_account_status": {
+        const raw = String(body?.identifier ?? "").trim();
+        const portal = String(body?.portal ?? "user");
+        if (!raw) return jsonResponse({ success: true, notice: null });
+
+        if (portal === "user") {
+          let query = supabaseAdmin
+            .from("profiles")
+            .select("id, status, full_name, rejection_reason, bureaus(name)")
+            .order("created_at", { ascending: false })
+            .limit(1);
+
+          if (raw.includes("@")) {
+            query = query.ilike("email", raw);
+          } else {
+            const normalizedPhone = normalizePhoneNumber(raw);
+            if (!normalizedPhone) return jsonResponse({ success: true, notice: null });
+            query = query.filter("phone", "ilike", `%${normalizedPhone}%`);
+          }
+
+          const { data: profile } = await query.maybeSingle();
+          if (profile) {
+            const bureauName =
+              (profile.bureaus as { name?: string } | null)?.name || "your marriage bureau";
+            if (profile.status === "pending") {
+              return jsonResponse({
+                success: true,
+                notice: {
+                  status: "pending",
+                  title: "Profile Awaiting Approval",
+                  message: `Your profile for ${profile.full_name} has been submitted and is currently awaiting approval from ${bureauName}. Once approved by the bureau, your login account will be activated.`,
+                },
+              });
+            }
+            if (profile.status === "rejected") {
+              const reason = profile.rejection_reason
+                ? ` Reason: ${profile.rejection_reason}.`
+                : "";
+              return jsonResponse({
+                success: true,
+                notice: {
+                  status: "rejected",
+                  title: "Profile Not Approved",
+                  message: `Your profile for ${profile.full_name} was not approved by ${bureauName}.${reason} Please contact the bureau for assistance.`,
+                },
+              });
+            }
+          }
+        }
+
+        if (portal === "bureau_admin" || portal === "bureau") {
+          let bQuery = supabaseAdmin.from("bureaus").select("id, name, status").limit(1);
+          if (raw.includes("@")) {
+            bQuery = bQuery.or(`contact_email.ilike.${raw},pending_admin_email.ilike.${raw}`);
+          } else {
+            const normalizedPhone = normalizePhoneNumber(raw);
+            if (!normalizedPhone) return jsonResponse({ success: true, notice: null });
+            bQuery = bQuery.filter("contact_phone", "ilike", `%${normalizedPhone}%`);
+          }
+          const { data: bureau } = await bQuery.maybeSingle();
+          if (bureau) {
+            if (bureau.status === "pending") {
+              return jsonResponse({
+                success: true,
+                notice: {
+                  status: "pending",
+                  title: "Bureau Application Under Review",
+                  message: `Your bureau application for "${bureau.name}" is currently under review by ManaPelli Master Admin. You will receive an activation email once approved.`,
+                },
+              });
+            }
+            if (bureau.status === "rejected") {
+              return jsonResponse({
+                success: true,
+                notice: {
+                  status: "rejected",
+                  title: "Bureau Application Not Approved",
+                  message: `Your bureau application for "${bureau.name}" was not approved. Please contact support@manapelli.in for more details.`,
+                },
+              });
+            }
+          }
+        }
+
+        return jsonResponse({ success: true, notice: null });
+      }
+
       case "check_duplicate_phone": {
         const normalized = normalizePhoneNumber(String(body?.phone ?? ""));
         if (!normalized || normalized.length < 7) {

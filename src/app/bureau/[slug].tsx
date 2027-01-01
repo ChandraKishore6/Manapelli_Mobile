@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import { resolveBureauLogoUrl } from '../../lib/image-upload';
 
 interface PublicBureau {
   id: string;
@@ -42,7 +43,8 @@ export default function PublicBureauScreen() {
           console.error('Error fetching bureau:', error.message);
         } else if (data) {
           const row = Array.isArray(data) ? data[0] : data;
-          setBureau(row as PublicBureau);
+          const resolvedLogo = await resolveBureauLogoUrl(row?.logo_url);
+          setBureau({ ...(row as PublicBureau), logo_url: resolvedLogo });
         }
       } catch (err) {
         console.error(err);
