@@ -565,7 +565,7 @@ function ForgotPasswordModal({
 
   useEffect(() => {
     if (visible) {
-      setResetEmail(initialEmail);
+      setResetEmail(initialEmail.includes('@') ? initialEmail : '');
       setResetStage(1);
       setOtpCode('');
       setNewPassword('');
@@ -657,7 +657,10 @@ function ForgotPasswordModal({
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={modalStyles.overlay}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={modalStyles.overlay}
+      >
         <View style={modalStyles.container}>
           <View style={modalStyles.header}>
             <Text style={modalStyles.title}>🔑 Forgot Password?</Text>
@@ -773,7 +776,7 @@ function ForgotPasswordModal({
             </View>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

@@ -757,7 +757,11 @@ Deno.serve(async (req: Request) => {
         if (portal === "bureau_admin" || portal === "bureau") {
           let bQuery = supabaseAdmin.from("bureaus").select("id, name, status").limit(1);
           if (raw.includes("@")) {
-            bQuery = bQuery.or(`contact_email.ilike.${raw},pending_admin_email.ilike.${raw}`);
+            const safeEmail = raw.toLowerCase().replace(/[,()"']/g, "");
+            if (!safeEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeEmail)) {
+              return jsonResponse({ success: true, notice: null });
+            }
+            bQuery = bQuery.or(`contact_email.ilike.${safeEmail},pending_admin_email.ilike.${safeEmail}`);
           } else {
             const normalizedPhone = normalizePhoneNumber(raw);
             if (!normalizedPhone) return jsonResponse({ success: true, notice: null });

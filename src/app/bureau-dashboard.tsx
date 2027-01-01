@@ -664,8 +664,8 @@ function BureauDashboardInner() {
         setNewMemSiblings([]);
         setNewMemExtended(EMPTY_EXTENDED_BIODATA);
         setNewMemPhotos([]);
-        setNewMemCommunityId('');
-        setNewMemCommunityName('');
+        setNewMemCommunityId(bureauCommunities[0]?.id || '');
+        setNewMemCommunityName(bureauCommunities[0]?.name || '');
         changeActiveTab(newMemStatus);
         await fetchBureauData();
       }
@@ -680,6 +680,10 @@ function BureauDashboardInner() {
 
   const handleSaveProfile = async () => {
     if (!selectedProfile) return;
+    if (editDob && !/^\d{4}-\d{2}-\d{2}$/.test(editDob.trim())) {
+      Alert.alert('Invalid Date Format', 'Date of Birth must be in YYYY-MM-DD format.');
+      return;
+    }
     setSavingProfile(true);
     try {
       const cleanSiblings = editSiblings.filter(
@@ -756,18 +760,21 @@ function BureauDashboardInner() {
   const handleApprove = async () => {
     if (!selectedProfile) return;
 
-    if (!selectedProfile.email || !selectedProfile.email.trim()) {
+    const cleanEmail = selectedProfile.email?.trim() || '';
+    const cleanPhone = selectedProfile.phone?.trim() || '';
+    if (!cleanEmail && !cleanPhone) {
       Alert.alert(
-        'Missing Email',
-        'This profile does not have a contact email. Please edit the profile details to add an email before approving.'
+        'Missing Contact Info',
+        'This profile has neither an email nor a phone number. Please edit the profile to add one before approving.',
       );
       return;
     }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(selectedProfile.email.trim())) {
-      Alert.alert('Invalid Email Format', 'The email is not valid. Please correct it before approving.');
-      return;
+    if (cleanEmail) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(cleanEmail)) {
+        Alert.alert('Invalid Email Format', 'The email is not valid. Please correct it before approving.');
+        return;
+      }
     }
 
     if (!memberPassword || memberPassword.trim().length < 6) {

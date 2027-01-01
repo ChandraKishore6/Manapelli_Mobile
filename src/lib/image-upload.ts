@@ -43,11 +43,27 @@ export function readUriAsArrayBuffer(uri: string): Promise<ArrayBuffer> {
   return new Promise<ArrayBuffer>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.onload = function () {
+      if (xhr.status !== 0 && (xhr.status < 200 || xhr.status >= 300)) {
+        reject(new Error(`Failed to read local image (status ${xhr.status})`));
+        return;
+      }
+      if (!xhr.response) {
+        reject(new Error('Image file appears empty.'));
+        return;
+      }
       const reader = new FileReader();
       reader.onloadend = function () {
         try {
-          const result = reader.result as string;
+          const result = reader.result;
+          if (typeof result !== 'string' || !result.includes(',')) {
+            reject(new Error('Could not decode selected image.'));
+            return;
+          }
           const base64Data = result.split(',')[1];
+          if (!base64Data) {
+            reject(new Error('Selected image data is empty.'));
+            return;
+          }
           const binaryString = atob(base64Data);
           const bytes = new Uint8Array(binaryString.length);
           for (let j = 0; j < binaryString.length; j++) {

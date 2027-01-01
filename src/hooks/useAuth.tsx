@@ -141,11 +141,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    let currentLoadedUserId: string | null = null;
+
     // Initial fetch
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {
+        currentLoadedUserId = session.user.id;
         fetchUserData(session.user).finally(() => setLoading(false));
       } else {
         setLoading(false);
@@ -157,12 +160,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       async (event, currentSession) => {
         setSession(currentSession);
         setUser(currentSession?.user ?? null);
-        
+
         if (currentSession?.user) {
-          setLoading(true);
-          await fetchUserData(currentSession.user);
-          setLoading(false);
+          // Only show full-screen loading when switching to a different user (never flash blank on TOKEN_REFRESHED / USER_UPDATED)
+          const isNewUser = currentSession.user.id !== currentLoadedUserId;
+          if (event === 'SIGNED_IN' && isNewUser) {
+            setLoading(true);
+            await fetchUserData(currentSession.user);
+            currentLoadedUserId = currentSession.user.id;
+            setLoading(false);
+          } else if (isNewUser) {
+            await fetchUserData(currentSession.user);
+            currentLoadedUserId = currentSession.user.id;
+          }
         } else {
+          currentLoadedUserId = null;
           setRole(null);
           setProfile(null);
           setLoading(false);

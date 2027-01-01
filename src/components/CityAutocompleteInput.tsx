@@ -29,16 +29,18 @@ export function CityAutocompleteInput({
   const [loading, setLoading] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
   const isSelectedRef = useRef(false);
+  const hasTypedRef = useRef(false);
   const debounceTimer = useRef<any>(null);
 
   const handleTextChange = (text: string) => {
     isSelectedRef.current = false;
+    hasTypedRef.current = true;
     onChangeText(text);
   };
 
   useEffect(() => {
-    // If the value change was triggered by selecting an item, don't re-query
-    if (isSelectedRef.current) {
+    // Only search after the user actually types (do not pop dropdown on Edit-mode prefill)
+    if (!hasTypedRef.current || isSelectedRef.current) {
       setSuggestions([]);
       setShowDropdown(false);
       return;

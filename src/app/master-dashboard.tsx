@@ -939,6 +939,11 @@ function MasterDashboardInner() {
       return;
     }
 
+    if (!['pending', 'approved', 'rejected'].includes(editBurStatus)) {
+      Alert.alert('Invalid Status', 'Status must be pending, approved, or rejected.');
+      return;
+    }
+
     setSavingBureau(true);
     try {
       const { error } = await supabase
@@ -1044,6 +1049,14 @@ function MasterDashboardInner() {
 
   const handleSaveProfile = async () => {
     if (!selectedProfile) return;
+    if (editProfDob && !/^\d{4}-\d{2}-\d{2}$/.test(editProfDob.trim())) {
+      Alert.alert('Invalid Date Format', 'Date of Birth must be in YYYY-MM-DD format.');
+      return;
+    }
+    if (!['pending', 'approved', 'rejected'].includes(editProfStatus)) {
+      Alert.alert('Invalid Status', 'Status must be pending, approved, or rejected.');
+      return;
+    }
     setSavingProfile(true);
     try {
       const cleanSiblings = editProfSiblings.filter(
@@ -1167,18 +1180,21 @@ function MasterDashboardInner() {
   const handleApproveProfile = async () => {
     if (!selectedProfile) return;
 
-    if (!selectedProfile.email || !selectedProfile.email.trim()) {
+    const cleanEmail = selectedProfile.email?.trim() || '';
+    const cleanPhone = selectedProfile.phone?.trim() || '';
+    if (!cleanEmail && !cleanPhone) {
       Alert.alert(
-        'Missing Email',
-        'This profile does not have a contact email. Please edit the profile details to add an email before approving.'
+        'Missing Contact Info',
+        'This profile has neither an email nor a phone number. Please edit the profile to add one before approving.',
       );
       return;
     }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(selectedProfile.email.trim())) {
-      Alert.alert('Invalid Email Format', 'The email is not valid. Please correct it before approving.');
-      return;
+    if (cleanEmail) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(cleanEmail)) {
+        Alert.alert('Invalid Email Format', 'The email is not valid. Please correct it before approving.');
+        return;
+      }
     }
 
     if (!memberPassword || memberPassword.trim().length < 6) {
@@ -2155,8 +2171,28 @@ function MasterDashboardInner() {
                       </TouchableOpacity>
                     </View>
 
-                    <Text style={styles.label}>Status (pending / approved / rejected)</Text>
-                    <TextInput style={styles.input} value={editBurStatus} onChangeText={(text) => setEditBurStatus(text as any)} />
+                    <Text style={styles.label}>Status</Text>
+                    <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+                      {(['pending', 'approved', 'rejected'] as const).map((st) => (
+                        <TouchableOpacity
+                          key={st}
+                          onPress={() => setEditBurStatus(st)}
+                          style={{
+                            flex: 1,
+                            paddingVertical: 10,
+                            borderRadius: 10,
+                            borderWidth: 1,
+                            borderColor: editBurStatus === st ? '#8B1E3F' : '#E0D5C8',
+                            backgroundColor: editBurStatus === st ? '#8B1E3F' : '#FAF7F2',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: editBurStatus === st ? '#FFFFFF' : '#5E4F52' }}>
+                            {st.toUpperCase()}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
 
                     <Text style={styles.label}>About Us</Text>
                     <TextInput
@@ -2470,8 +2506,28 @@ function MasterDashboardInner() {
                       </TouchableOpacity>
                     </View>
 
-                    <Text style={styles.label}>Status (pending / approved / rejected)</Text>
-                    <TextInput style={styles.input} value={editProfStatus} onChangeText={(text) => setEditProfStatus(text as any)} />
+                    <Text style={styles.label}>Status</Text>
+                    <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+                      {(['pending', 'approved', 'rejected'] as const).map((st) => (
+                        <TouchableOpacity
+                          key={st}
+                          onPress={() => setEditProfStatus(st)}
+                          style={{
+                            flex: 1,
+                            paddingVertical: 10,
+                            borderRadius: 10,
+                            borderWidth: 1,
+                            borderColor: editProfStatus === st ? '#8B1E3F' : '#E0D5C8',
+                            backgroundColor: editProfStatus === st ? '#8B1E3F' : '#FAF7F2',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: editProfStatus === st ? '#FFFFFF' : '#5E4F52' }}>
+                            {st.toUpperCase()}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
 
                     <Text style={styles.label}>Rejection Reason</Text>
                     <TextInput style={styles.input} value={editProfRejection} onChangeText={setEditProfRejection} />

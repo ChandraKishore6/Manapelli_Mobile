@@ -113,6 +113,37 @@ export async function sendExpoPushNotification(
 }
 
 /**
+ * Dispatches a push notification via authenticated server-side Edge Function
+ * (avoids exposing another user's push_token and works cleanly under profiles RLS).
+ */
+async function invokeServerPush(
+  receiverProfileId: string,
+  title: string,
+  body: string,
+  data?: Record<string, any>,
+): Promise<boolean> {
+  if (!receiverProfileId) return false;
+  try {
+    const { data: res, error } = await supabase.functions.invoke('send-push', {
+      body: {
+        receiverProfileId,
+        title,
+        body,
+        data: data || {},
+      },
+    });
+    if (error) {
+      console.warn('send-push invocation error:', error.message);
+      return false;
+    }
+    return Boolean((res as any)?.sent);
+  } catch (err) {
+    console.error('Error invoking send-push:', err);
+    return false;
+  }
+}
+
+/**
  * Triggers a chat message push notification to a recipient profile.
  */
 export async function triggerChatNotification(
@@ -121,26 +152,14 @@ export async function triggerChatNotification(
   messageText: string,
   senderProfileId: string
 ) {
-  try {
-    const { data } = await supabase
-      .from('profiles')
-      .select('push_token')
-      .eq('id', receiverProfileId)
-      .maybeSingle();
-
-    const pushToken = (data as any)?.push_token;
-    if (pushToken) {
-      const truncatedMsg = messageText.length > 60 ? messageText.substring(0, 57) + '...' : messageText;
-      await sendExpoPushNotification(
-        pushToken,
-        `📩 ${senderName}`,
-        truncatedMsg,
-        { screen: 'chat_detail', peerProfileId: senderProfileId }
-      );
-    }
-  } catch (err) {
-    console.error('Error sending chat notification:', err);
-  }
+  const truncatedMsg =
+    messageText.length > 60 ? messageText.substring(0, 57) + '...' : messageText;
+  await invokeServerPush(
+    receiverProfileId,
+    `📩 ${senderName}`,
+    truncatedMsg,
+    { screen: 'chat_detail', peerProfileId: senderProfileId },
+  );
 }
 
 /**
@@ -151,25 +170,12 @@ export async function triggerInterestNotification(
   senderName: string,
   senderProfileId: string
 ) {
-  try {
-    const { data } = await supabase
-      .from('profiles')
-      .select('push_token')
-      .eq('id', receiverProfileId)
-      .maybeSingle();
-
-    const pushToken = (data as any)?.push_token;
-    if (pushToken) {
-      await sendExpoPushNotification(
-        pushToken,
-        '💌 New Interest Expressed!',
-        `${senderName} expressed interest in your profile.`,
-        { screen: 'interests', senderProfileId }
-      );
-    }
-  } catch (err) {
-    console.error('Error sending interest notification:', err);
-  }
+  await invokeServerPush(
+    receiverProfileId,
+    '💌 New Interest Expressed!',
+    `${senderName} expressed interest in your profile.`,
+    { screen: 'interests', senderProfileId },
+  );
 }
 
 /**
@@ -180,23 +186,10 @@ export async function triggerInterestAcceptedNotification(
   senderName: string,
   senderProfileId: string
 ) {
-  try {
-    const { data } = await supabase
-      .from('profiles')
-      .select('push_token')
-      .eq('id', receiverProfileId)
-      .maybeSingle();
-
-    const pushToken = (data as any)?.push_token;
-    if (pushToken) {
-      await sendExpoPushNotification(
-        pushToken,
-        '💖 Interest Accepted!',
-        `${senderName} accepted your interest. Tap to start chatting!`,
-        { screen: 'chat_detail', peerProfileId: senderProfileId }
-      );
-    }
-  } catch (err) {
-    console.error('Error sending interest accepted notification:', err);
-  }
+  await invokeServerPush(
+    receiverProfileId,
+    '💖 Interest Accepted!',
+    `${senderName} accepted your interest. Tap to start chatting!`,
+    { screen: 'chat_detail', peerProfileId: senderProfileId },
+  );
 }

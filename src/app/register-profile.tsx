@@ -478,6 +478,15 @@ export default function RegisterProfileScreen({
         }
       }
 
+      if (uploadedPaths.length === 0) {
+        Alert.alert(
+          'Photo Upload Failed',
+          'Could not upload your profile photo(s). Please check your internet connection and try again.',
+        );
+        setSubmitting(false);
+        return;
+      }
+
       // 2. Submit the profile application with standard parameters via RPC
       const { data: resultId, error: submitError } = await supabase.rpc(
         'submit_profile_registration',
@@ -485,11 +494,11 @@ export default function RegisterProfileScreen({
           p_id: profileId,
           p_bureau_id: selectedBureauId,
           p_community_id: selectedCommunityId || null,
-          p_full_name: fullName,
+          p_full_name: fullName.trim(),
           p_dob: dob,
           p_gender: gender,
-          p_email: email,
-          p_phone: phone,
+          p_email: email.trim().toLowerCase(),
+          p_phone: phone.trim(),
           p_last_password: password,
           p_community: selectedCommunityName,
           p_native_place: nativePlace || null,
