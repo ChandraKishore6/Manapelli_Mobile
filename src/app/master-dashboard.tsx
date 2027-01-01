@@ -1094,7 +1094,12 @@ function MasterDashboardInner() {
       if (!res.success) {
         Alert.alert('Update Failed', res.error || 'Could not update profile.');
       } else {
-        Alert.alert('Success', 'Profile updated & synced with login credentials.');
+        Alert.alert(
+          res.data?.authSyncWarning ? 'Saved with Warning' : 'Success',
+          res.data?.authSyncWarning
+            ? `Profile details saved, but login credentials were not synced: ${res.data.authSyncWarning}`
+            : 'Profile updated & synced with login credentials.',
+        );
         setIsEditingProfile(false);
         setSelectedProfile(null);
         await fetchMasterData();
@@ -2249,11 +2254,11 @@ function MasterDashboardInner() {
                       </Text>
                     </View>
 
-                    {selectedBureau.status === 'approved' && selectedBureau.admin_password && (
+                    {selectedBureau.status === 'approved' && (
                       <View style={styles.credentialBox}>
-                        <Text style={styles.credentialTitle}>🔑 Admin Login Credentials</Text>
+                        <Text style={styles.credentialTitle}>🔑 Admin Login</Text>
                         <Text style={styles.credentialText}>Username: {selectedBureau.contact_email}</Text>
-                        <Text style={styles.credentialText}>Password: {selectedBureau.admin_password}</Text>
+                        <Text style={styles.credentialText}>Password: •••••••• (use Reset Password to change)</Text>
                       </View>
                     )}
 
@@ -2807,10 +2812,10 @@ function MasterDashboardInner() {
                       </View>
                     </View>
 
-                    {selectedProfile.last_password && (
+                    {selectedProfile.status === 'approved' && (
                       <View style={styles.credentialBox}>
-                        <Text style={styles.credentialTitle}>🔑 Account Password</Text>
-                        <Text style={styles.credentialText}>Plain Password: {selectedProfile.last_password}</Text>
+                        <Text style={styles.credentialTitle}>🔑 Account Login</Text>
+                        <Text style={styles.credentialText}>Password: •••••••• (use Edit Details to reset)</Text>
                       </View>
                     )}
 

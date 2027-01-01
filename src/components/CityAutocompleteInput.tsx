@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -28,13 +28,25 @@ export function CityAutocompleteInput({
   const [suggestions, setSuggestions] = useState<CityResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [searchError, setSearchError] = useState(false);
   const isSelectedRef = useRef(false);
   const hasTypedRef = useRef(false);
   const debounceTimer = useRef<any>(null);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    };
+  }, []);
 
   const handleTextChange = (text: string) => {
     isSelectedRef.current = false;
     hasTypedRef.current = true;
+    setSearchError(false);
     onChangeText(text);
   };
 
@@ -43,12 +55,14 @@ export function CityAutocompleteInput({
     if (!hasTypedRef.current || isSelectedRef.current) {
       setSuggestions([]);
       setShowDropdown(false);
+      setSearchError(false);
       return;
     }
 
     if (!value || value.trim().length < 2) {
       setSuggestions([]);
       setShowDropdown(false);
+      setSearchError(false);
       return;
     }
 
@@ -57,17 +71,22 @@ export function CityAutocompleteInput({
     }
 
     debounceTimer.current = setTimeout(async () => {
+      const seq = ++requestSeqRef.current;
       setLoading(true);
+      setSearchError(false);
       try {
         const results = await searchCities(value);
-        if (!isSelectedRef.current) {
-          setSuggestions(results);
-          setShowDropdown(results.length > 0);
-        }
+        if (!mountedRef.current || seq !== requestSeqRef.current || isSelectedRef.current) return;
+        setSuggestions(results);
+        setShowDropdown(results.length > 0);
       } catch (err) {
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
         console.error('Error fetching city suggestions:', err);
+        setSearchError(true);
       } finally {
-        setLoading(false);
+        if (mountedRef.current && seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     }, 300);
 
@@ -81,6 +100,7 @@ export function CityAutocompleteInput({
     onChangeText(city.displayName);
     setShowDropdown(false);
     setSuggestions([]);
+    setSearchError(false);
   };
 
   return (
@@ -98,6 +118,11 @@ export function CityAutocompleteInput({
               setShowDropdown(true);
             }
           }}
+          onBlur={() => {
+            setTimeout(() => {
+              if (mountedRef.current) setShowDropdown(false);
+            }, 180);
+          }}
         />
         {loading ? (
           <ActivityIndicator size="small" color="#8B1E3F" style={styles.rightIcon} />
@@ -109,6 +134,7 @@ export function CityAutocompleteInput({
               onChangeText('');
               setSuggestions([]);
               setShowDropdown(false);
+              setSearchError(false);
             }}
           >
             <Text style={{ fontSize: 14, color: '#999' }}>✕</Text>
@@ -116,8 +142,16 @@ export function CityAutocompleteInput({
         ) : null}
       </View>
 
+      {searchError && (
+        <Text style={styles.errorHint}>City suggestions unavailable — you can still type manually.</Text>
+      )}
+
       {showDropdown && suggestions.length > 0 && (
-        <View style={styles.dropdown}>
+        <ScrollView
+          style={styles.dropdown}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+        >
           {suggestions.map((item, index) => (
             <TouchableOpacity
               key={`${item.displayName}-${index}`}
@@ -133,7 +167,7 @@ export function CityAutocompleteInput({
               </Text>
             </TouchableOpacity>
           ))}
-        </View>
+        </ScrollView>
       )}
     </View>
   );
@@ -177,11 +211,17 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginTop: 4,
     maxHeight: 200,
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 5,
+  },
+  errorHint: {
+    fontSize: 11,
+    color: '#B45309',
+    marginTop: 4,
   },
   dropdownItem: {
     paddingHorizontal: 14,

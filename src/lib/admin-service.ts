@@ -59,7 +59,7 @@ export function adminUpdateProfileViaEdge(
   profileId: string,
   fields: Record<string, unknown>,
 ) {
-  return invokeAdminAction({
+  return invokeAdminAction<{ success: true; authSyncWarning?: string }>({
     action: 'admin_update_profile',
     profileId,
     fields,

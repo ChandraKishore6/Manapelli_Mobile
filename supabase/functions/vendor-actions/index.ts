@@ -247,24 +247,33 @@ function sanitizeImages(raw: unknown): Array<{
   is_cover: boolean;
 }> {
   if (!Array.isArray(raw)) return [];
-  return raw
-    .slice(0, 12)
-    .map((img: Record<string, unknown>) => {
-      const storagePath = String(img?.storage_path ?? "").trim();
-      const publicUrl = String(img?.public_url ?? "").trim();
-      const caption = String(img?.caption ?? "").trim().slice(0, 140);
-      return {
-        storage_path: storagePath,
-        public_url: publicUrl,
-        ...(caption ? { caption } : {}),
-        is_cover: Boolean(img?.is_cover),
-      };
-    })
-    .filter(
-      (img) =>
-        isSafeStoragePath(img.storage_path) &&
-        /^https?:\/\//i.test(img.public_url),
-    );
+  const baseUrl = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
+  const seen = new Set<string>();
+  const out: Array<{
+    storage_path: string;
+    public_url: string;
+    caption?: string;
+    is_cover: boolean;
+  }> = [];
+  for (const img of raw.slice(0, 12) as Record<string, unknown>[]) {
+    const storagePath = String(img?.storage_path ?? "").trim();
+    if (!isSafeStoragePath(storagePath) || seen.has(storagePath)) continue;
+    seen.add(storagePath);
+    const caption = String(img?.caption ?? "").trim().slice(0, 140);
+    // Security: always derive public_url server-side from validated storage_path
+    // (prevents injecting arbitrary external tracking/defacement URLs).
+    const derivedUrl = baseUrl
+      ? `${baseUrl}/storage/v1/object/public/vendor-images/${storagePath}`
+      : String(img?.public_url ?? "").trim();
+    if (!/^https?:\/\//i.test(derivedUrl)) continue;
+    out.push({
+      storage_path: storagePath,
+      public_url: derivedUrl,
+      ...(caption ? { caption } : {}),
+      is_cover: Boolean(img?.is_cover),
+    });
+  }
+  return out;
 }
 
 function computeStartingPrice(
@@ -893,8 +902,19 @@ Deno.serve(async (req: Request) => {
         if (uErr) return jsonResponse({ success: false, error: uErr.message }, 500);
 
         if (images) {
-          await supabaseAdmin.from("vendor_images").delete().eq("vendor_id", vendorId);
-          if (images.length > 0) {
+          const { data: oldImgs } = await supabaseAdmin
+            .from("vendor_images")
+            .select("storage_path")
+            .eq("vendor_id", vendorId);
+          const oldPaths = (oldImgs ?? []).map((r: { storage_path: string }) => r.storage_path);
+          const newPathSet = new Set(images.map((i) => i.storage_path));
+          const removedPaths = oldPaths.filter((p) => p && !newPathSet.has(p));
+
+          const { error: delImgErr } = await supabaseAdmin
+            .from("vendor_images")
+            .delete()
+            .eq("vendor_id", vendorId);
+          if (!delImgErr && images.length > 0) {
             await supabaseAdmin.from("vendor_images").insert(
               images.map((img, idx) => ({
                 vendor_id: vendorId,
@@ -905,6 +925,13 @@ Deno.serve(async (req: Request) => {
                 sort_order: idx,
               })),
             );
+          }
+          if (!delImgErr && removedPaths.length > 0) {
+            // Only remove objects scoped to this vendor's folder (never touch another vendor's file)
+            const ownRemoved = removedPaths.filter((p) => p.startsWith(`vendors/${vendorId}/`));
+            if (ownRemoved.length > 0) {
+              await supabaseAdmin.storage.from("vendor-images").remove(ownRemoved).catch(() => {});
+            }
           }
         }
 

@@ -78,7 +78,7 @@ export default function RegisterProfileScreen({
   initialBureauId = '',
 }: RegisterProfileProps) {
   const insets = useSafeAreaInsets();
-  const [step, setStep] = useState(initialCommunityId ? 3 : 1);
+  const [step, setStep] = useState(1);
   const [detailsSection, setDetailsSection] = useState<1 | 2 | 3 | 4>(1);
   const [showAstrology, setShowAstrology] = useState(false);
   const [communities, setCommunities] = useState<Community[]>([]);
@@ -291,9 +291,14 @@ export default function RegisterProfileScreen({
       if (error) {
         console.error('Error listing public bureaus for community:', error.message);
       } else if (data) {
-        setBureaus(data as Bureau[]);
-        if (data.length > 0 && !initialBureauId) {
-          setSelectedBureauId(data[0].id);
+        const list = data as Bureau[];
+        setBureaus(list);
+        if (initialBureauId && list.some((b) => b.id === initialBureauId)) {
+          setSelectedBureauId(initialBureauId);
+        } else if (list.length > 0) {
+          setSelectedBureauId(list[0].id);
+        } else {
+          setSelectedBureauId('');
         }
       }
     } catch (err) {
@@ -365,12 +370,18 @@ export default function RegisterProfileScreen({
       return;
     }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [4, 5],
-      quality: 0.8,
-    });
+    let result: ImagePicker.ImagePickerResult;
+    try {
+      result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 5],
+        quality: 0.8,
+      });
+    } catch {
+      Alert.alert('Picker Error', 'Could not open photo library.');
+      return;
+    }
 
     if (!result.canceled && result.assets && result.assets.length > 0) {
       const selectedUri = result.assets[0].uri;
@@ -383,7 +394,10 @@ export default function RegisterProfileScreen({
   };
 
   const onChangeDob = (event: any, selectedDate?: Date) => {
-    setShowDatePicker(Platform.OS === 'ios');
+    if (Platform.OS !== 'ios') {
+      setShowDatePicker(false);
+      if (event?.type !== 'set' || !selectedDate) return;
+    }
     if (selectedDate) {
       setDobDate(selectedDate);
       const year = selectedDate.getFullYear();
@@ -504,7 +518,10 @@ export default function RegisterProfileScreen({
           p_native_place: nativePlace || null,
           p_current_place: currentPlace,
           p_occupation: occupation,
-          p_salary: salary ? Number(salary) : null,
+          p_salary: (() => {
+            const n = salary ? Number(salary.replace(/[^0-9.]/g, '')) : NaN;
+            return Number.isFinite(n) && n > 0 ? n : null;
+          })(),
           p_partner_preferences: partnerPreferences || null,
           p_image_paths: uploadedPaths.length > 0 ? uploadedPaths : null,
           p_allow_cross_bureau: allowCrossBureau,

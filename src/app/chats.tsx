@@ -71,7 +71,32 @@ export default function ChatsListScreen({ onBack: propOnBack, onOpenChat: propOn
     }
 
     try {
-      // 1. Fetch all accepted interests involving me
+      // Prefer single SECURITY DEFINER RPC (replaces N+1 loop once migration is applied)
+      const { data: rpcRows, error: rpcErr } = await supabase.rpc('list_my_conversations');
+      if (!rpcErr && Array.isArray(rpcRows)) {
+        const list: ConversationItem[] = (rpcRows as any[])
+          .filter((r) => Boolean(r?.peer_id))
+          .map((r) => ({
+            peerProfile: {
+              id: r.peer_id,
+              full_name: r.peer_full_name || 'Candidate',
+              gender: r.peer_gender || 'male',
+              occupation: r.peer_occupation || null,
+              cover_image_path: r.peer_cover_image_path,
+              bureau_name: r.peer_bureau_name,
+            },
+            lastMessage: r.last_message_text || '',
+            lastMessageAt: r.last_message_at || null,
+            unreadCount: Number(r.unread_count || 0),
+          }));
+        setConversations(list);
+        const paths = list.map((c) => c.peerProfile.cover_image_path);
+        const cached = await getCachedSignedUrls(paths);
+        setPhotosMap(cached);
+        return;
+      }
+
+      // 1. Fallback direct query (legacy pre-migration)
       const { data: acceptedInterests } = await supabase
         .from('interests')
         .select('sender_profile_id, receiver_profile_id')

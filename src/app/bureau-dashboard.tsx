@@ -719,7 +719,12 @@ function BureauDashboardInner() {
       if (!res.success) {
         Alert.alert('Update Failed', res.error || 'Could not update profile.');
       } else {
-        Alert.alert('Success', 'Profile updated & synced with login credentials.');
+        Alert.alert(
+          res.data?.authSyncWarning ? 'Saved with Warning' : 'Success',
+          res.data?.authSyncWarning
+            ? `Profile details saved, but login credentials were not synced: ${res.data.authSyncWarning}`
+            : 'Profile updated & synced with login credentials.',
+        );
         setIsEditingProfile(false);
         setSelectedProfile(null);
         await fetchBureauData();
@@ -1593,10 +1598,10 @@ function BureauDashboardInner() {
                       <View style={styles.detailRow}><Text style={styles.detailLabel}>Partner Preferences</Text><Text style={styles.detailValue}>{selectedProfile.partner_preferences}</Text></View>
                     )}
 
-                    {selectedProfile.status === 'approved' && selectedProfile.last_password && (
+                    {selectedProfile.status === 'approved' && (
                       <View style={styles.credentialBox}>
-                        <Text style={styles.credentialTitle}>🔑 Credentials Issued</Text>
-                        <Text style={styles.credentialText}>Password: {selectedProfile.last_password}</Text>
+                        <Text style={styles.credentialTitle}>🔑 Account Login</Text>
+                        <Text style={styles.credentialText}>Password: •••••••• (use Edit Details to reset)</Text>
                       </View>
                     )}
 

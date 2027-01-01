@@ -118,15 +118,19 @@ export default function RegisterBureauScreen({ onShowWelcome }: RegisterBureauPr
   }, []);
 
   const handlePickLogo = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.8,
-    });
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
 
-    if (!result.canceled && result.assets && result.assets.length > 0) {
-      setLogoUri(result.assets[0].uri);
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setLogoUri(result.assets[0].uri);
+      }
+    } catch {
+      Alert.alert('Picker Error', 'Could not open photo library.');
     }
   };
 
@@ -258,7 +262,7 @@ export default function RegisterBureauScreen({ onShowWelcome }: RegisterBureauPr
           <View style={{ width: 40 }} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent}>
+        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.formCard}>
             <Text style={styles.sectionTitle}>Apply as a Bureau</Text>
             <Text style={styles.sectionSubtitle}>

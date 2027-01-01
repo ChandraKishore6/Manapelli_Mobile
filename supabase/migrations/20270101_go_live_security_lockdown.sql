@@ -589,6 +589,8 @@ CREATE OR REPLACE FUNCTION public.list_my_conversations()
 RETURNS TABLE(
   peer_id uuid,
   peer_full_name text,
+  peer_gender text,
+  peer_occupation text,
   peer_cover_image_path text,
   peer_bureau_name text,
   last_message_text text,
@@ -635,6 +637,8 @@ BEGIN
   SELECT
     peer.id,
     peer.full_name,
+    peer.gender::text,
+    peer.occupation,
     peer.cover_image_path,
     COALESCE(b.name, 'ManaPelli Bureau'),
     l.message,

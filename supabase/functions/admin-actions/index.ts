@@ -1525,11 +1525,28 @@ Deno.serve(async (req: Request) => {
         }
 
         if (images) {
+          let removedPaths: string[] = [];
           if (isUpdate) {
-            await supabaseAdmin.from("vendor_images").delete().eq("vendor_id", targetId);
+            const { data: oldImgs } = await supabaseAdmin
+              .from("vendor_images")
+              .select("storage_path")
+              .eq("vendor_id", targetId);
+            const newPathSet = new Set(images.map((i: { storage_path: string }) => i.storage_path));
+            removedPaths = (oldImgs ?? [])
+              .map((r: { storage_path: string }) => r.storage_path)
+              .filter((p) => p && !newPathSet.has(p));
+          }
+          if (isUpdate) {
+            const { error: delImgErr } = await supabaseAdmin
+              .from("vendor_images")
+              .delete()
+              .eq("vendor_id", targetId);
+            if (delImgErr) {
+              console.error("[admin_update_vendor] delete vendor_images error:", delImgErr.message);
+            }
           }
           if (images.length > 0) {
-            await supabaseAdmin.from("vendor_images").insert(
+            const { error: insImgErr } = await supabaseAdmin.from("vendor_images").insert(
               images.map((img: { storage_path: string; public_url: string; caption: string | null; is_cover: boolean }, idx: number) => ({
                 vendor_id: targetId,
                 storage_path: img.storage_path,
@@ -1539,6 +1556,13 @@ Deno.serve(async (req: Request) => {
                 sort_order: idx,
               })),
             );
+            if (insImgErr) {
+              console.error("[admin_update_vendor] insert vendor_images error:", insImgErr.message);
+              return jsonResponse({ success: false, error: insImgErr.message }, 500);
+            }
+          }
+          if (removedPaths.length > 0) {
+            await supabaseAdmin.storage.from("vendor-images").remove(removedPaths).catch(() => {});
           }
         }
 

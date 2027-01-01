@@ -1122,7 +1122,9 @@ ${notes ? `📝 <b>Notes:</b> ${escapeHtml(notes)}\n` : ""}
         const cityFilter = String(body?.city ?? "").trim().toLowerCase();
         const search = String(body?.q ?? "").trim().toLowerCase();
         const maxPriceNum = body?.maxPrice != null ? Number(body.maxPrice) : 0;
-        const limitNum = body?.limit != null ? Math.min(Math.max(Number(body.limit), 1), 100) : 0;
+        const rawLimit = body?.limit != null ? Number(body.limit) : 0;
+        const limitNum =
+          Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 100) : 0;
 
         let query = supabaseAdmin
           .from("vendors")
