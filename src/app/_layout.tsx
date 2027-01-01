@@ -17,6 +17,10 @@ import PublicProposalScreen from './p/[id]';
 import PublicBureauScreen from './bureau/[slug]';
 import VendorsScreen from './vendors';
 import VendorDetailScreen from './vendors/[slug]';
+import VendorLoginScreen from './vendor-login';
+import RegisterVendorScreen from './register-vendor';
+import VendorPortalScreen from './vendor-portal';
+import { getSavedVendorToken } from '../lib/vendor-service';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -25,6 +29,9 @@ function parseDeepLink(url: string | null):
   | { type: 'bureau'; slug: string }
   | { type: 'vendors' }
   | { type: 'vendor_detail'; slug: string }
+  | { type: 'vendor_login' }
+  | { type: 'register_vendor' }
+  | { type: 'vendor_portal' }
   | null {
   if (!url) return null;
   try {
@@ -50,6 +57,15 @@ function parseDeepLink(url: string | null):
     if (segments[0] === 'vendors') {
       return { type: 'vendors' };
     }
+    if (segments[0] === 'vendor-login') {
+      return { type: 'vendor_login' };
+    }
+    if (segments[0] === 'register-vendor') {
+      return { type: 'register_vendor' };
+    }
+    if (segments[0] === 'vendor') {
+      return { type: 'vendor_portal' };
+    }
     return null;
   } catch {
     return null;
@@ -67,7 +83,26 @@ function AppContent() {
   const [publicBureauSlug, setPublicBureauSlug] = useState<string | null>(null);
   const [publicVendorsOpen, setPublicVendorsOpen] = useState(false);
   const [publicVendorSlug, setPublicVendorSlug] = useState<string | null>(null);
+  const [vendorOverlay, setVendorOverlay] = useState<'none' | 'login' | 'register' | 'portal'>('none');
+  const [vendorSessionToken, setVendorSessionToken] = useState<string | null>(null);
   const colorScheme = useColorScheme();
+
+  const openVendorLoginOrPortal = () => {
+    setPublicProposalId(null);
+    setPublicBureauSlug(null);
+    setPublicVendorsOpen(false);
+    setPublicVendorSlug(null);
+    getSavedVendorToken()
+      .then((tok) => {
+        if (tok) {
+          setVendorSessionToken(tok);
+          setVendorOverlay('portal');
+        } else {
+          setVendorOverlay('login');
+        }
+      })
+      .catch(() => setVendorOverlay('login'));
+  };
 
   useEffect(() => {
     if (!loading) {
@@ -84,6 +119,7 @@ function AppContent() {
       const target = parseDeepLink(url);
       if (!target) return;
       if (target.type === 'profile') {
+        setVendorOverlay('none');
         if (session && (!role || role.role === 'user')) {
           setPublicProposalId(null);
           setPublicBureauSlug(null);
@@ -97,11 +133,13 @@ function AppContent() {
           setPublicProposalId(target.id);
         }
       } else if (target.type === 'bureau') {
+        setVendorOverlay('none');
         setPublicProposalId(null);
         setPublicVendorSlug(null);
         setPublicVendorsOpen(false);
         setPublicBureauSlug(target.slug);
       } else if (target.type === 'vendor_detail') {
+        setVendorOverlay('none');
         if (session && (!role || role.role === 'user')) {
           setPublicProposalId(null);
           setPublicBureauSlug(null);
@@ -120,13 +158,23 @@ function AppContent() {
           setPublicBureauSlug(null);
           setPublicVendorSlug(null);
           setPublicVendorsOpen(false);
+          setVendorOverlay('none');
           setPendingDeepLink({ screen: 'vendors' });
         } else {
           setPublicProposalId(null);
           setPublicBureauSlug(null);
           setPublicVendorSlug(null);
+          setVendorOverlay('none');
           setPublicVendorsOpen(true);
         }
+      } else if (target.type === 'vendor_login' || target.type === 'vendor_portal') {
+        openVendorLoginOrPortal();
+      } else if (target.type === 'register_vendor') {
+        setPublicProposalId(null);
+        setPublicBureauSlug(null);
+        setPublicVendorsOpen(false);
+        setPublicVendorSlug(null);
+        setVendorOverlay('register');
       }
     };
 
@@ -181,6 +229,50 @@ function AppContent() {
             setPreselectedCommunityId('');
             setPreselectedBureauId(bureau.id || '');
             setView('register_profile');
+          }}
+        />
+      </ThemeProvider>
+    );
+  }
+
+  if (vendorOverlay === 'portal' && vendorSessionToken) {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <VendorPortalScreen
+          token={vendorSessionToken}
+          onSignedOut={() => {
+            setVendorSessionToken(null);
+            setVendorOverlay('none');
+          }}
+        />
+      </ThemeProvider>
+    );
+  }
+
+  if (vendorOverlay === 'login') {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <VendorLoginScreen
+          onBack={() => setVendorOverlay('none')}
+          onShowRegister={() => setVendorOverlay('register')}
+          onSuccess={(tok) => {
+            setVendorSessionToken(tok);
+            setVendorOverlay('portal');
+          }}
+        />
+      </ThemeProvider>
+    );
+  }
+
+  if (vendorOverlay === 'register') {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <RegisterVendorScreen
+          onBack={() => setVendorOverlay('none')}
+          onShowLogin={() => setVendorOverlay('login')}
+          onSuccess={(tok) => {
+            setVendorSessionToken(tok);
+            setVendorOverlay('portal');
           }}
         />
       </ThemeProvider>
@@ -269,6 +361,9 @@ function AppContent() {
                 setPreselectedBureauId(burId);
                 setView('register_profile');
               }}
+              onShowVendors={() => setPublicVendorsOpen(true)}
+              onShowVendorLogin={openVendorLoginOrPortal}
+              onShowRegisterVendor={() => setVendorOverlay('register')}
             />
           );
       }

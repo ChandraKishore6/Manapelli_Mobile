@@ -17,6 +17,9 @@ interface WelcomeScreenProps {
   onShowRegisterProfile: () => void;
   onShowRegisterBureau: () => void;
   onShowRegisterProfileWithDetails?: (communityId: string, bureauId: string) => void;
+  onShowVendors?: () => void;
+  onShowVendorLogin?: () => void;
+  onShowRegisterVendor?: () => void;
 }
 
 export default function WelcomeScreen({
@@ -25,6 +28,9 @@ export default function WelcomeScreen({
   onShowMasterLogin,
   onShowRegisterProfile,
   onShowRegisterBureau,
+  onShowVendors,
+  onShowVendorLogin,
+  onShowRegisterVendor,
 }: WelcomeScreenProps) {
   const insets = useSafeAreaInsets();
 
@@ -126,6 +132,49 @@ export default function WelcomeScreen({
             >
               <Text style={styles.hubSecondaryBtnTextBureau}>Register your Bureau →</Text>
             </TouchableOpacity>
+          </View>
+
+          {/* Wedding Services Hub Card */}
+          <View style={styles.hubCardVendor}>
+            <View style={styles.hubHeader}>
+              <View style={styles.hubIconWrapperVendor}>
+                <Text style={styles.hubIcon}>📸</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.hubTitleVendor}>Wedding Services</Text>
+                <Text style={styles.hubSubtitleVendor}>
+                  Photographers & bridal makeup artists
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={styles.hubPrimaryBtnVendor}
+              onPress={onShowVendors}
+              activeOpacity={0.85}
+              hitSlop={{ top: 8, bottom: 8, left: 12, right: 12 }}
+            >
+              <Text style={styles.hubPrimaryBtnTextVendor}>Browse Wedding Services</Text>
+            </TouchableOpacity>
+
+            <View style={styles.vendorLinksRow}>
+              <TouchableOpacity
+                style={styles.vendorSecondaryBtn}
+                onPress={onShowVendorLogin}
+                activeOpacity={0.8}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Text style={styles.vendorSecondaryBtnText}>Vendor Login</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.vendorSecondaryBtn}
+                onPress={onShowRegisterVendor}
+                activeOpacity={0.8}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Text style={styles.vendorSecondaryBtnText}>List Service →</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
 
@@ -394,5 +443,71 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#B5A8A9',
     textDecorationLine: 'underline',
+  },
+  hubCardVendor: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#E5DDD3',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  hubIconWrapperVendor: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: '#FFF0F3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 14,
+  },
+  hubTitleVendor: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#2D1A1E',
+  },
+  hubSubtitleVendor: {
+    fontSize: 13,
+    color: '#6F6164',
+    marginTop: 2,
+  },
+  hubPrimaryBtnVendor: {
+    marginTop: 14,
+    backgroundColor: '#2D1A1E',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    minHeight: 48,
+    justifyContent: 'center',
+  },
+  hubPrimaryBtnTextVendor: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  vendorLinksRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  vendorSecondaryBtn: {
+    flex: 1,
+    backgroundColor: '#FAF7F2',
+    borderWidth: 1,
+    borderColor: '#E5DDD3',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+  },
+  vendorSecondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#8B1E3F',
   },
 });

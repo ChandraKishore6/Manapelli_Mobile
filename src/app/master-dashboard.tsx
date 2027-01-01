@@ -19,6 +19,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { AdminVendorsTab } from '../components/AdminVendorsTab';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import {
@@ -178,6 +179,7 @@ type MasterTab =
   | 'communities'
   | 'requested_communities'
   | 'biodata_downloads'
+  | 'vendors'
   | 'add_bureau'
   | 'add_member'
   | 'support_tickets';
@@ -242,6 +244,7 @@ function MasterDashboardInner() {
           'communities',
           'requested_communities',
           'biodata_downloads',
+          'vendors',
           'add_bureau',
           'add_member',
           'support_tickets',
@@ -1326,6 +1329,7 @@ function MasterDashboardInner() {
           { key: 'communities' as MasterTab, label: 'Communities' },
           { key: 'requested_communities' as MasterTab, label: `Requests (${communityRequests.filter((r) => r.status === 'pending').length})` },
           { key: 'biodata_downloads' as MasterTab, label: `Biodata (${biodataSubmissions.length})` },
+          { key: 'vendors' as MasterTab, label: 'Vendors' },
           { key: 'add_bureau' as MasterTab, label: '+ Add Bureau' },
           { key: 'add_member' as MasterTab, label: '+ Add Member' },
           { key: 'support_tickets' as MasterTab, label: `Support (${supportTickets.filter((t) => t.status === 'pending').length})` },
@@ -1992,6 +1996,8 @@ function MasterDashboardInner() {
             );
           }}
         />
+      ) : activeTab === 'vendors' ? (
+        <AdminVendorsTab bottomInset={Math.max(insets.bottom + 30, 60)} />
       ) : activeTab === 'support_tickets' ? (
         <FlatList
           data={supportTickets}

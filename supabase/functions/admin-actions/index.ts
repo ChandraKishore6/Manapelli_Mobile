@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import nodemailer from "npm:nodemailer@6.9.16";
+import { Buffer } from "node:buffer";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1238,6 +1239,358 @@ Deno.serve(async (req: Request) => {
           .update({ status: "rejected" })
           .eq("id", requestId);
         if (uErr) return jsonResponse({ success: false, error: uErr.message });
+        return jsonResponse({ success: true });
+      }
+
+      case "list_admin_vendors": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const { data: vendors, error: vErr } = await supabaseAdmin
+          .from("vendors")
+          .select(
+            "id, category, business_name, slug, owner_name, email, phone, whatsapp, city, service_cities, travels_outstation, experience_years, starting_price, about, instagram_url, youtube_url, website_url, cover_image_url, cover_image_path, specialties, details, packages, status, rejection_reason, is_verified, is_featured, created_at, approved_at, vendor_images(id, storage_path, public_url, caption, is_cover, sort_order)",
+          )
+          .order("created_at", { ascending: false });
+
+        if (vErr) return jsonResponse({ success: false, error: vErr.message }, 500);
+
+        const { data: inquiries } = await supabaseAdmin
+          .from("vendor_inquiries")
+          .select(
+            "id, vendor_id, customer_name, customer_phone, customer_email, event_date, event_city, event_type, budget, message, status, created_at",
+          )
+          .order("created_at", { ascending: false })
+          .limit(200);
+
+        const countByVendor = new Map<string, number>();
+        for (const inq of inquiries ?? []) {
+          const vid = String((inq as Record<string, unknown>).vendor_id ?? "");
+          countByVendor.set(vid, (countByVendor.get(vid) ?? 0) + 1);
+        }
+
+        const mapped = (vendors ?? []).map((v: Record<string, unknown>) => {
+          const rawImgs = Array.isArray(v.vendor_images)
+            ? (v.vendor_images as Array<Record<string, unknown>>)
+            : [];
+          const sorted = rawImgs.sort(
+            (a, b) =>
+              (b.is_cover ? 1 : 0) - (a.is_cover ? 1 : 0) ||
+              Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0),
+          );
+          const { vendor_images: _omit, ...rest } = v;
+          return {
+            ...rest,
+            service_cities: Array.isArray(rest.service_cities) ? rest.service_cities : [],
+            specialties: Array.isArray(rest.specialties) ? rest.specialties : [],
+            packages: Array.isArray(rest.packages) ? rest.packages : [],
+            details: rest.details && typeof rest.details === "object" ? rest.details : {},
+            images: sorted,
+            inquiry_count: countByVendor.get(String(rest.id)) ?? 0,
+          };
+        });
+
+        return jsonResponse({ success: true, vendors: mapped, inquiries: inquiries ?? [] });
+      }
+
+      case "upload_admin_vendor_image": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const dataBase64 = String(body?.dataBase64 ?? "");
+        if (!dataBase64 || dataBase64.length < 20 || dataBase64.length > 8_000_000) {
+          return jsonResponse({ success: false, error: "Invalid image size (max ~6MB)." }, 400);
+        }
+        const bytes = new Uint8Array(Buffer.from(dataBase64, "base64"));
+        let ext = "";
+        let contentType = "";
+        if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+          ext = "jpg";
+          contentType = "image/jpeg";
+        } else if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+          ext = "png";
+          contentType = "image/png";
+        } else if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+          ext = "gif";
+          contentType = "image/gif";
+        } else if (
+          bytes.length >= 12 &&
+          bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+          bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+        ) {
+          ext = "webp";
+          contentType = "image/webp";
+        } else {
+          return jsonResponse({ success: false, error: "Image must be JPEG, PNG, WebP, or GIF." }, 400);
+        }
+        const storagePath = `vendors/${crypto.randomUUID()}.${ext}`;
+        const { error: upErr } = await supabaseAdmin.storage
+          .from("vendor-images")
+          .upload(storagePath, bytes, { contentType, upsert: false });
+        if (upErr) return jsonResponse({ success: false, error: upErr.message }, 500);
+        const { data: pub } = supabaseAdmin.storage.from("vendor-images").getPublicUrl(storagePath);
+        return jsonResponse({ success: true, storagePath, publicUrl: pub.publicUrl });
+      }
+
+      case "create_admin_vendor":
+      case "update_admin_vendor": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const isUpdate = action === "update_admin_vendor";
+        const vendorId = isUpdate ? String(body?.id ?? "").trim() : "";
+        const uuidRx = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (isUpdate && !uuidRx.test(vendorId)) {
+          return jsonResponse({ success: false, error: "Invalid vendor id." }, 400);
+        }
+        const validCats = new Set([
+          "photographer", "makeup_artist", "decorator", "venue",
+          "catering", "purohit", "mehndi", "invitations", "other",
+        ]);
+        const category = String(body?.category ?? "").trim();
+        const businessName = String(body?.business_name ?? "").trim().slice(0, 120);
+        const ownerName = String(body?.owner_name ?? "").trim().slice(0, 100);
+        const rawPhone = String(body?.phone ?? "").trim().slice(0, 30);
+        const rawWhatsapp = String(body?.whatsapp ?? "").trim().slice(0, 30);
+        const city = String(body?.city ?? "").trim().slice(0, 100);
+        const emailVal = String(body?.email ?? "").trim().toLowerCase().slice(0, 160);
+
+        if (!validCats.has(category)) {
+          return jsonResponse({ success: false, error: "Invalid vendor category." }, 400);
+        }
+        if (businessName.length < 2 || ownerName.length < 2 || city.length < 2) {
+          return jsonResponse({ success: false, error: "Business name, owner name, and city are required." }, 400);
+        }
+        if (rawPhone.replace(/\D/g, "").length < 6) {
+          return jsonResponse({ success: false, error: "Valid phone number is required." }, 400);
+        }
+
+        const baseSlug = (String(body?.slug ?? "").trim() || businessName)
+          .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36) || "vendor";
+        let slug = baseSlug;
+        for (let i = 0; i < 6; i++) {
+          let sq = supabaseAdmin.from("vendors").select("id").eq("slug", slug);
+          if (isUpdate) sq = sq.neq("id", vendorId);
+          const { data: exists } = await sq.maybeSingle();
+          if (!exists) break;
+          slug = `${baseSlug.slice(0, 31)}-${Math.random().toString(36).slice(2, 6)}`;
+        }
+
+        const phone = normalizePhoneNumber(rawPhone) || rawPhone;
+        const whatsapp = rawWhatsapp ? normalizePhoneNumber(rawWhatsapp) || rawWhatsapp : phone;
+        const packages = Array.isArray(body?.packages)
+          ? body.packages.slice(0, 12).map((p: Record<string, unknown>) => ({
+              title: String(p?.title ?? "").trim().slice(0, 120),
+              price: Math.max(0, Math.min(Math.round(Number(p?.price ?? 0) || 0), 50_000_000)),
+              ...(String(p?.duration ?? "").trim() ? { duration: String(p.duration).trim().slice(0, 80) } : {}),
+              ...(String(p?.description ?? "").trim() ? { description: String(p.description).trim().slice(0, 500) } : {}),
+            })).filter((p: { title: string }) => p.title.length > 0)
+          : [];
+        const rawPrice = body?.starting_price != null && String(body.starting_price).trim() !== ""
+          ? Math.round(Number(body.starting_price) || 0)
+          : 0;
+        const posPkgPrices = packages.map((p: { price: number }) => p.price).filter((p: number) => p > 0);
+        const startingPrice = rawPrice > 0 ? rawPrice : (posPkgPrices.length > 0 ? Math.min(...posPkgPrices) : null);
+
+        const safeUrl = (v: unknown) => {
+          const s = String(v ?? "").trim().slice(0, 250);
+          if (!s || /^(javascript|data|vbscript|file):/i.test(s)) return null;
+          return s;
+        };
+        const safePath = (p: string) =>
+          p.length > 0 && p.length <= 400 && !p.includes("..") && !p.startsWith("/") &&
+          /^(submissions|vendors)\/[a-zA-Z0-9._\/-]+$/.test(p);
+
+        const hasImages = Array.isArray(body?.images);
+        const images = hasImages
+          ? body.images.slice(0, 12).map((img: Record<string, unknown>) => ({
+              storage_path: String(img?.storage_path ?? "").trim(),
+              public_url: String(img?.public_url ?? "").trim(),
+              caption: String(img?.caption ?? "").trim().slice(0, 140) || null,
+              is_cover: Boolean(img?.is_cover),
+            })).filter((i: { storage_path: string; public_url: string }) =>
+              safePath(i.storage_path) && /^https?:\/\//i.test(i.public_url),
+            )
+          : undefined;
+        const coverImg = images?.find((i: { is_cover: boolean }) => i.is_cover) ?? images?.[0];
+
+        const expNum = body?.experience_years != null && String(body.experience_years).trim() !== ""
+          ? Math.min(Math.max(Math.round(Number(body.experience_years) || 0), 0), 80)
+          : null;
+
+        const payload: Record<string, unknown> = {
+          category,
+          business_name: businessName,
+          slug,
+          owner_name: ownerName,
+          email: emailVal || null,
+          phone,
+          whatsapp,
+          city,
+          service_cities: Array.isArray(body?.service_cities)
+            ? body.service_cities.slice(0, 20).map((s: unknown) => String(s ?? "").trim().slice(0, 80)).filter(Boolean)
+            : [],
+          travels_outstation: Boolean(body?.travels_outstation),
+          experience_years: expNum,
+          starting_price: startingPrice,
+          about: String(body?.about ?? "").trim().slice(0, 2000) || null,
+          instagram_url: safeUrl(body?.instagram_url),
+          youtube_url: safeUrl(body?.youtube_url),
+          website_url: safeUrl(body?.website_url),
+          specialties: Array.isArray(body?.specialties)
+            ? body.specialties.slice(0, 20).map((s: unknown) => String(s ?? "").trim().slice(0, 80)).filter(Boolean)
+            : [],
+          details: body?.details && typeof body.details === "object" && !Array.isArray(body.details) ? body.details : {},
+          packages,
+          updated_at: new Date().toISOString(),
+        };
+        if (typeof body?.is_verified === "boolean") payload.is_verified = body.is_verified;
+        if (typeof body?.is_featured === "boolean") payload.is_featured = body.is_featured;
+        if (hasImages) {
+          payload.cover_image_url = coverImg?.public_url ?? null;
+          payload.cover_image_path = coverImg?.storage_path ?? null;
+        }
+
+        let targetId = vendorId;
+        if (isUpdate) {
+          const { error: uErr } = await supabaseAdmin.from("vendors").update(payload).eq("id", vendorId);
+          if (uErr) return jsonResponse({ success: false, error: uErr.message }, 500);
+        } else {
+          payload.status = "approved";
+          payload.approved_at = new Date().toISOString();
+          payload.is_verified = typeof body?.is_verified === "boolean" ? body.is_verified : true;
+          const { data: ins, error: iErr } = await supabaseAdmin
+            .from("vendors")
+            .insert(payload)
+            .select("id")
+            .single();
+          if (iErr || !ins) return jsonResponse({ success: false, error: iErr?.message || "Insert failed" }, 500);
+          targetId = ins.id;
+        }
+
+        if (images) {
+          if (isUpdate) {
+            await supabaseAdmin.from("vendor_images").delete().eq("vendor_id", targetId);
+          }
+          if (images.length > 0) {
+            await supabaseAdmin.from("vendor_images").insert(
+              images.map((img: { storage_path: string; public_url: string; caption: string | null; is_cover: boolean }, idx: number) => ({
+                vendor_id: targetId,
+                storage_path: img.storage_path,
+                public_url: img.public_url,
+                caption: img.caption,
+                is_cover: coverImg ? img.storage_path === coverImg.storage_path : idx === 0,
+                sort_order: idx,
+              })),
+            );
+          }
+        }
+
+        return jsonResponse({ success: true, vendorId: targetId, slug });
+      }
+
+      case "update_vendor_status": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const vendorId = String(body?.id ?? "").trim();
+        const status = String(body?.status ?? "").trim();
+        const rejectionReason = String(body?.rejectionReason ?? "").trim().slice(0, 500);
+        if (!vendorId || !["pending", "approved", "rejected"].includes(status)) {
+          return jsonResponse({ success: false, error: "Invalid vendor or status." }, 400);
+        }
+
+        const { data: existing } = await supabaseAdmin
+          .from("vendors")
+          .select("id, business_name, email, slug")
+          .eq("id", vendorId)
+          .maybeSingle();
+        if (!existing) {
+          return jsonResponse({ success: false, error: "Vendor not found." }, 404);
+        }
+
+        const patch: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
+        if (status === "approved") {
+          patch.approved_at = new Date().toISOString();
+          patch.is_verified = true;
+          patch.rejection_reason = null;
+        } else if (status === "rejected") {
+          patch.rejection_reason = rejectionReason || "Rejected by admin";
+        }
+
+        const { error: uErr } = await supabaseAdmin.from("vendors").update(patch).eq("id", vendorId);
+        if (uErr) return jsonResponse({ success: false, error: uErr.message }, 500);
+
+        if (existing.email && status === "approved") {
+          sendEmail(
+            existing.email,
+            `${existing.business_name} is now live on ManaPelli Wedding Services!`,
+            `<div style="font-family:'Segoe UI',Arial,sans-serif;max-width:560px;margin:0 auto;">
+              <h2 style="color:#8B1E3F;">Your Vendor Profile is Live!</h2>
+              <p>Congratulations! <strong>${escapeHtml(existing.business_name)}</strong> has been verified and approved on ManaPelli.</p>
+              <p>
+                <a href="https://manapelli.in/vendors/${escapeHtml(existing.slug)}" style="display:inline-block;padding:10px 18px;background:#8B1E3F;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">View Your Live Listing</a>
+                <a href="https://manapelli.in/vendor-login" style="display:inline-block;padding:10px 18px;background:#f3f4f6;color:#111827;text-decoration:none;border-radius:8px;font-weight:600;margin-left:8px;">Open Vendor Portal</a>
+              </p>
+            </div>`,
+          ).catch(() => {});
+        }
+        return jsonResponse({ success: true });
+      }
+
+      case "toggle_vendor_flag": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const vendorId = String(body?.id ?? "").trim();
+        const field = String(body?.field ?? "").trim();
+        if (!vendorId || !["is_featured", "is_verified"].includes(field)) {
+          return jsonResponse({ success: false, error: "Invalid vendor or flag." }, 400);
+        }
+        const value = Boolean(body?.value);
+        const { error: uErr } = await supabaseAdmin
+          .from("vendors")
+          .update({ [field]: value, updated_at: new Date().toISOString() })
+          .eq("id", vendorId);
+        if (uErr) return jsonResponse({ success: false, error: uErr.message }, 500);
+        return jsonResponse({ success: true });
+      }
+
+      case "delete_admin_vendor": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const vendorId = String(body?.id ?? "").trim();
+        if (!vendorId) {
+          return jsonResponse({ success: false, error: "Missing vendor id." }, 400);
+        }
+        const { data: imgs } = await supabaseAdmin
+          .from("vendor_images")
+          .select("storage_path")
+          .eq("vendor_id", vendorId);
+        const paths = (imgs ?? []).map((i: Record<string, unknown>) => String(i.storage_path ?? "")).filter(Boolean);
+        if (paths.length > 0) {
+          await supabaseAdmin.storage.from("vendor-images").remove(paths);
+        }
+        const { error: dErr } = await supabaseAdmin.from("vendors").delete().eq("id", vendorId);
+        if (dErr) return jsonResponse({ success: false, error: dErr.message }, 500);
+        return jsonResponse({ success: true });
+      }
+
+      case "update_admin_inquiry_status": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const inquiryId = String(body?.id ?? "").trim();
+        const status = String(body?.status ?? "").trim();
+        if (!inquiryId || !["new", "contacted", "booked", "closed"].includes(status)) {
+          return jsonResponse({ success: false, error: "Invalid inquiry or status." }, 400);
+        }
+        const { error: uErr } = await supabaseAdmin
+          .from("vendor_inquiries")
+          .update({ status })
+          .eq("id", inquiryId);
+        if (uErr) return jsonResponse({ success: false, error: uErr.message }, 500);
         return jsonResponse({ success: true });
       }
 

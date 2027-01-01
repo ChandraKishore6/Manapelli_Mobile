@@ -47,6 +47,21 @@
               "scheme": "https",
               "host": "manapelli.in",
               "pathPrefix": "/vendors"
+            },
+            {
+              "scheme": "https",
+              "host": "manapelli.in",
+              "pathPrefix": "/vendor-login"
+            },
+            {
+              "scheme": "https",
+              "host": "manapelli.in",
+              "pathPrefix": "/register-vendor"
+            },
+            {
+              "scheme": "https",
+              "host": "manapelli.in",
+              "pathPrefix": "/vendor"
             }
           ],
           "category": ["DEFAULT", "BROWSABLE"]
