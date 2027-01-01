@@ -887,14 +887,13 @@ Deno.serve(async (req: Request) => {
             email_confirm: true,
           });
           if (cErr) {
-            const matchUser = await findAuthUserByEmail(supabaseAdmin, targetEmail);
-            if (matchUser) {
-              authUserId = matchUser.id;
-              await supabaseAdmin.auth.admin.updateUserById(authUserId, {
-                password: regPassword,
-                email_confirm: true,
-              });
-            }
+            // Security: never overwrite password or hijack an existing Auth user during unauthenticated auto-approve.
+            // Leave profile pending for manual bureau review if the email already exists in auth.users.
+            console.warn(
+              "[auto-approve] Skipping auto-approve for existing/conflicting auth email:",
+              cErr.message,
+            );
+            authUserId = null;
           } else {
             authUserId = created.user?.id ?? null;
           }
