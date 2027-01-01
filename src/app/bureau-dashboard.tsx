@@ -607,6 +607,7 @@ function BureauDashboardInner() {
         p_salary: newMemSalary ? Number(newMemSalary) : null,
         p_partner_preferences: newMemPref || null,
         p_image_paths: uploadedPaths.length > 0 ? uploadedPaths : null,
+        p_allow_cross_bureau: true,
       });
 
       // Persist extended biodata + family fields securely via Edge Function (works for pending & approved)
@@ -665,7 +666,7 @@ function BureauDashboardInner() {
         setNewMemPhotos([]);
         setNewMemCommunityId('');
         setNewMemCommunityName('');
-        setActiveTab(newMemStatus);
+        changeActiveTab(newMemStatus);
         await fetchBureauData();
       }
     } catch (err) {

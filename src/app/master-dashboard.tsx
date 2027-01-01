@@ -743,12 +743,23 @@ function MasterDashboardInner() {
 
     setCreatingBureau(true);
     try {
-      // 1. Insert bureau
+      // 1. Generate valid unique slug matching DB CHECK: ^[a-z0-9][a-z0-9-]{1,40}[a-z0-9]$
+      const baseSlug = newBurName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || 'bureau';
+      const suffix = Math.random().toString(36).slice(2, 6);
+      const uniqueSlug = `${baseSlug}-${suffix}`.replace(/^-+|-+$/g, '');
+
+      // 2. Insert bureau
       const { data: bureauData, error: bureauError } = await supabase
         .from('bureaus')
         .insert({
-          name: newBurName,
-          contact_email: newBurEmail,
+          name: newBurName.trim(),
+          slug: uniqueSlug,
+          contact_email: newBurEmail.trim().toLowerCase(),
           contact_phone: newBurPhone || null,
           location: newBurLoc || null,
           about_us: newBurAbout || null,
@@ -800,7 +811,7 @@ function MasterDashboardInner() {
       setNewBurPassword('');
       setNewBurAbout('');
       setNewBurComms([]);
-      setActiveTab('all_bureaus');
+      changeActiveTab('all_bureaus');
       await fetchMasterData();
     } catch (err) {
       console.error(err);
@@ -899,7 +910,7 @@ function MasterDashboardInner() {
         setNewMemMotherOcc('');
         setNewMemSiblings([]);
         setNewMemExtended(EMPTY_EXTENDED_BIODATA);
-        setActiveTab('profiles');
+        changeActiveTab('profiles');
         await fetchMasterData();
       }
     } catch (err) {

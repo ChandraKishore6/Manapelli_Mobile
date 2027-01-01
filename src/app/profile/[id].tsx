@@ -136,13 +136,7 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
         }
       }
 
-      // 2. Fetch all profile images from profile_images table AND profiles.image_paths array
-      const { data: rawProf } = await supabase
-        .from('profiles')
-        .select('cover_image_path, image_paths')
-        .eq('id', id)
-        .maybeSingle();
-
+      // 2. Fetch all profile images from profile_images table (note: profiles has no image_paths column)
       const { data: imagesData } = await supabase
         .from('profile_images')
         .select('*')
@@ -154,18 +148,6 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
       // Add cover_image_path if present
       if (fetchedCoverPath) {
         allPaths.push(fetchedCoverPath);
-      }
-      if (rawProf?.cover_image_path && !allPaths.includes(rawProf.cover_image_path)) {
-        allPaths.push(rawProf.cover_image_path);
-      }
-
-      // Add image_paths array if present
-      if (Array.isArray(rawProf?.image_paths)) {
-        rawProf.image_paths.forEach((p: string) => {
-          if (p && typeof p === 'string' && !allPaths.includes(p)) {
-            allPaths.push(p);
-          }
-        });
       }
 
       // Add profile_images table paths if present

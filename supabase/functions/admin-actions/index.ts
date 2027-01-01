@@ -951,6 +951,15 @@ Deno.serve(async (req: Request) => {
         if (!canModerateBureau(roles, profile.bureau_id)) {
           return jsonResponse({ success: false, error: "Forbidden" }, 403);
         }
+        // Prevent path traversal or cross-bureau attachment
+        const validPrefix1 = `${profile.bureau_id}/${profile.id}/`;
+        const validPrefix2 = `${profile.id}/`;
+        if (
+          storagePath.includes("..") ||
+          (!storagePath.startsWith(validPrefix1) && !storagePath.startsWith(validPrefix2))
+        ) {
+          return jsonResponse({ success: false, error: "Invalid storage path for this profile." }, 400);
+        }
 
         const { count } = await supabaseAdmin
           .from("profile_images")

@@ -238,7 +238,7 @@ export default function MyProfileScreen() {
     try {
       const { data: rawProf } = await supabase
         .from('profiles')
-        .select('cover_image_path, image_paths')
+        .select('cover_image_path')
         .eq('id', profile.id)
         .maybeSingle();
 
@@ -252,11 +252,6 @@ export default function MyProfileScreen() {
       if (profile.cover_image_path) allPaths.push(profile.cover_image_path);
       if (rawProf?.cover_image_path && !allPaths.includes(rawProf.cover_image_path)) {
         allPaths.push(rawProf.cover_image_path);
-      }
-      if (Array.isArray(rawProf?.image_paths)) {
-        rawProf.image_paths.forEach((p: string) => {
-          if (p && typeof p === 'string' && !allPaths.includes(p)) allPaths.push(p);
-        });
       }
       if (data && Array.isArray(data)) {
         data.forEach((img: any) => {
