@@ -18,12 +18,16 @@ import ChatDetailScreen from '../app/chat/[id]';
 import ProfileViewsScreen from '../app/views';
 import VendorsScreen from '../app/vendors';
 import VendorDetailScreen from '../app/vendors/[slug]';
+import BiodataMakerScreen from '../app/biodata-maker';
+import SupportScreen from '../app/support';
 
 export type NavRoute = 
   | { screen: 'home' }
   | { screen: 'favorites' }
   | { screen: 'vendors' }
   | { screen: 'vendor_detail'; slug: string }
+  | { screen: 'biodata_maker' }
+  | { screen: 'support' }
   | { screen: 'profile' }
   | { screen: 'interests' }
   | { screen: 'chats' }
@@ -159,7 +163,15 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
           />
         );
       case 'profile':
-        return <MyProfileScreen />;
+        return (
+          <MyProfileScreen
+            onOpenBiodataMaker={() => pushScreen({ screen: 'biodata_maker' })}
+          />
+        );
+      case 'biodata_maker':
+        return <BiodataMakerScreen onBack={popScreen} />;
+      case 'support':
+        return <SupportScreen onBack={popScreen} />;
       case 'interests':
         return (
           <InterestsScreen

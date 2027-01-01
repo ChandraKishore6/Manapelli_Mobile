@@ -84,33 +84,42 @@ export interface VendorFilterParams {
   limit?: number;
 }
 
-async function extractFunctionError(error: any, fallback: string): Promise<string> {
+async function extractFunctionError(
+  error: any,
+  fallback: string,
+): Promise<{ message: string; parsed?: any }> {
   let msg = error?.message || fallback;
+  let parsed: any = undefined;
   const ctx = error?.context;
   if (ctx && typeof ctx.json === 'function') {
     try {
-      const parsed = await ctx.json();
+      parsed = await ctx.json();
       if (parsed?.error) msg = parsed.error;
     } catch {
       // ignore parse error
     }
   }
-  return msg;
+  return { message: msg, parsed };
 }
 
 async function invokeFn<T = any>(
   fnName: 'public-auth-actions' | 'vendor-actions' | 'admin-actions',
   body: Record<string, unknown>,
   fallbackError: string,
-): Promise<{ success: boolean; data?: T; error?: string }> {
+): Promise<{ success: boolean; data?: T; error?: string; statusCode?: number }> {
   try {
     const { data, error } = await supabase.functions.invoke(fnName, { body });
     if (error) {
-      return { success: false, error: await extractFunctionError(error, fallbackError) };
+      const extracted = await extractFunctionError(error, fallbackError);
+      return {
+        success: false,
+        error: extracted.message,
+        data: extracted.parsed as T | undefined,
+      };
     }
     const res = data as any;
     if (!res?.success) {
-      return { success: false, error: res?.error || fallbackError };
+      return { success: false, error: res?.error || fallbackError, data: res as T | undefined };
     }
     return { success: true, data: res as T };
   } catch (err: any) {

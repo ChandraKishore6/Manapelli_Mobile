@@ -20,6 +20,8 @@ import VendorDetailScreen from './vendors/[slug]';
 import VendorLoginScreen from './vendor-login';
 import RegisterVendorScreen from './register-vendor';
 import VendorPortalScreen from './vendor-portal';
+import BiodataMakerScreen from './biodata-maker';
+import SupportScreen from './support';
 import { getSavedVendorToken } from '../lib/vendor-service';
 
 SplashScreen.preventAutoHideAsync();
@@ -32,6 +34,8 @@ function parseDeepLink(url: string | null):
   | { type: 'vendor_login' }
   | { type: 'register_vendor' }
   | { type: 'vendor_portal' }
+  | { type: 'biodata_maker' }
+  | { type: 'support' }
   | null {
   if (!url) return null;
   try {
@@ -66,6 +70,12 @@ function parseDeepLink(url: string | null):
     if (segments[0] === 'vendor') {
       return { type: 'vendor_portal' };
     }
+    if (segments[0] === 'biodata-maker') {
+      return { type: 'biodata_maker' };
+    }
+    if (segments[0] === 'support') {
+      return { type: 'support' };
+    }
     return null;
   } catch {
     return null;
@@ -85,9 +95,11 @@ function AppContent() {
   const [publicVendorSlug, setPublicVendorSlug] = useState<string | null>(null);
   const [vendorOverlay, setVendorOverlay] = useState<'none' | 'login' | 'register' | 'portal'>('none');
   const [vendorSessionToken, setVendorSessionToken] = useState<string | null>(null);
+  const [utilityOverlay, setUtilityOverlay] = useState<'none' | 'biodata' | 'support'>('none');
   const colorScheme = useColorScheme();
 
   const openVendorLoginOrPortal = () => {
+    setUtilityOverlay('none');
     setPublicProposalId(null);
     setPublicBureauSlug(null);
     setPublicVendorsOpen(false);
@@ -119,6 +131,7 @@ function AppContent() {
       const target = parseDeepLink(url);
       if (!target) return;
       if (target.type === 'profile') {
+        setUtilityOverlay('none');
         setVendorOverlay('none');
         if (session && (!role || role.role === 'user')) {
           setPublicProposalId(null);
@@ -133,12 +146,14 @@ function AppContent() {
           setPublicProposalId(target.id);
         }
       } else if (target.type === 'bureau') {
+        setUtilityOverlay('none');
         setVendorOverlay('none');
         setPublicProposalId(null);
         setPublicVendorSlug(null);
         setPublicVendorsOpen(false);
         setPublicBureauSlug(target.slug);
       } else if (target.type === 'vendor_detail') {
+        setUtilityOverlay('none');
         setVendorOverlay('none');
         if (session && (!role || role.role === 'user')) {
           setPublicProposalId(null);
@@ -153,6 +168,7 @@ function AppContent() {
           setPublicVendorSlug(target.slug);
         }
       } else if (target.type === 'vendors') {
+        setUtilityOverlay('none');
         if (session && (!role || role.role === 'user')) {
           setPublicProposalId(null);
           setPublicBureauSlug(null);
@@ -170,11 +186,36 @@ function AppContent() {
       } else if (target.type === 'vendor_login' || target.type === 'vendor_portal') {
         openVendorLoginOrPortal();
       } else if (target.type === 'register_vendor') {
+        setUtilityOverlay('none');
         setPublicProposalId(null);
         setPublicBureauSlug(null);
         setPublicVendorsOpen(false);
         setPublicVendorSlug(null);
         setVendorOverlay('register');
+      } else if (target.type === 'biodata_maker') {
+        setVendorOverlay('none');
+        setPublicProposalId(null);
+        setPublicBureauSlug(null);
+        setPublicVendorsOpen(false);
+        setPublicVendorSlug(null);
+        if (session && (!role || role.role === 'user')) {
+          setUtilityOverlay('none');
+          setPendingDeepLink({ screen: 'biodata_maker' });
+        } else {
+          setUtilityOverlay('biodata');
+        }
+      } else if (target.type === 'support') {
+        setVendorOverlay('none');
+        setPublicProposalId(null);
+        setPublicBureauSlug(null);
+        setPublicVendorsOpen(false);
+        setPublicVendorSlug(null);
+        if (session && (!role || role.role === 'user')) {
+          setUtilityOverlay('none');
+          setPendingDeepLink({ screen: 'support' });
+        } else {
+          setUtilityOverlay('support');
+        }
       }
     };
 
@@ -231,6 +272,22 @@ function AppContent() {
             setView('register_profile');
           }}
         />
+      </ThemeProvider>
+    );
+  }
+
+  if (utilityOverlay === 'biodata') {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <BiodataMakerScreen onBack={() => setUtilityOverlay('none')} />
+      </ThemeProvider>
+    );
+  }
+
+  if (utilityOverlay === 'support') {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <SupportScreen onBack={() => setUtilityOverlay('none')} />
       </ThemeProvider>
     );
   }
@@ -364,6 +421,8 @@ function AppContent() {
               onShowVendors={() => setPublicVendorsOpen(true)}
               onShowVendorLogin={openVendorLoginOrPortal}
               onShowRegisterVendor={() => setVendorOverlay('register')}
+              onShowBiodataMaker={() => setUtilityOverlay('biodata')}
+              onShowSupport={() => setUtilityOverlay('support')}
             />
           );
       }

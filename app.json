@@ -62,6 +62,16 @@
               "scheme": "https",
               "host": "manapelli.in",
               "pathPrefix": "/vendor"
+            },
+            {
+              "scheme": "https",
+              "host": "manapelli.in",
+              "pathPrefix": "/biodata-maker"
+            },
+            {
+              "scheme": "https",
+              "host": "manapelli.in",
+              "pathPrefix": "/support"
             }
           ],
           "category": ["DEFAULT", "BROWSABLE"]

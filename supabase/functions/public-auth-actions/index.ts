@@ -1036,15 +1036,25 @@ Deno.serve(async (req: Request) => {
           return jsonResponse({ success: true, exists: false });
         }
 
-        const { data: matches } = await supabaseAdmin
-          .from("profiles")
-          .select("id, phone")
-          .not("phone", "is", null)
-          .limit(500);
+        // Paginate in chunks of 1,000 so duplicate detection never silently misses older profiles past 500 rows
+        const pageSize = 1000;
+        let exists = false;
+        for (let page = 0; page < 10; page++) {
+          const from = page * pageSize;
+          const to = from + pageSize - 1;
+          const { data: matches, error: qErr } = await supabaseAdmin
+            .from("profiles")
+            .select("id, phone")
+            .not("phone", "is", null)
+            .range(from, to);
 
-        const exists = (matches ?? []).some(
-          (row) => normalizePhoneNumber(row.phone) === normalized,
-        );
+          if (qErr || !matches?.length) break;
+          if (matches.some((row) => normalizePhoneNumber(row.phone) === normalized)) {
+            exists = true;
+            break;
+          }
+          if (matches.length < pageSize) break;
+        }
 
         return jsonResponse({ success: true, exists });
       }

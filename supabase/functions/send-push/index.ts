@@ -93,6 +93,30 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ success: true, sent: false });
     }
 
+    // Ensure a real interaction exists between sender and receiver (prevents arbitrary push spam)
+    const [{ data: interestRow }, { data: messageRow }] = await Promise.all([
+      supabaseAdmin
+        .from("interests")
+        .select("id")
+        .or(
+          `and(sender_profile_id.eq.${senderProfile.id},receiver_profile_id.eq.${receiverProfileId}),and(sender_profile_id.eq.${receiverProfileId},receiver_profile_id.eq.${senderProfile.id})`,
+        )
+        .limit(1)
+        .maybeSingle(),
+      supabaseAdmin
+        .from("messages")
+        .select("id")
+        .or(
+          `and(sender_profile_id.eq.${senderProfile.id},receiver_profile_id.eq.${receiverProfileId}),and(sender_profile_id.eq.${receiverProfileId},receiver_profile_id.eq.${senderProfile.id})`,
+        )
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    if (!interestRow && !messageRow) {
+      return jsonResponse({ success: false, error: "No active interaction with recipient." }, 403);
+    }
+
     // Fetch receiver push_token server-side (never returned to caller)
     const { data: receiverProfile } = await supabaseAdmin
       .from("profiles")

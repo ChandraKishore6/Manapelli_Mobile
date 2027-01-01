@@ -20,6 +20,8 @@ interface WelcomeScreenProps {
   onShowVendors?: () => void;
   onShowVendorLogin?: () => void;
   onShowRegisterVendor?: () => void;
+  onShowBiodataMaker?: () => void;
+  onShowSupport?: () => void;
 }
 
 export default function WelcomeScreen({
@@ -31,6 +33,8 @@ export default function WelcomeScreen({
   onShowVendors,
   onShowVendorLogin,
   onShowRegisterVendor,
+  onShowBiodataMaker,
+  onShowSupport,
 }: WelcomeScreenProps) {
   const insets = useSafeAreaInsets();
 
@@ -181,6 +185,21 @@ export default function WelcomeScreen({
         {/* Footer */}
         <View style={styles.footer}>
           <Text style={styles.footerLogo}>ManaPelli Matrimony</Text>
+          <View style={styles.footerLinksRow}>
+            <TouchableOpacity
+              onPress={onShowBiodataMaker}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Text style={styles.footerLinkText}>Free Biodata Maker</Text>
+            </TouchableOpacity>
+            <Text style={styles.footerBullet}>•</Text>
+            <TouchableOpacity
+              onPress={onShowSupport}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Text style={styles.footerLinkText}>Help & Support</Text>
+            </TouchableOpacity>
+          </View>
           <View style={styles.footerLinksRow}>
             <TouchableOpacity
               onPress={handleOpenPrivacy}

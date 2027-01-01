@@ -38,7 +38,11 @@ import {
 
 const STORAGE_URL = 'https://npvmvqminzgbuxibonta.supabase.co/storage/v1/object/public/profile-images/';
 
-export default function MyProfileScreen() {
+export default function MyProfileScreen({
+  onOpenBiodataMaker,
+}: {
+  onOpenBiodataMaker?: () => void;
+} = {}) {
   const insets = useSafeAreaInsets();
   const { profile, signOut, refreshProfile, loading: authLoading } = useAuth();
   const [bureauName, setBureauName] = useState('My Bureau');
@@ -980,11 +984,20 @@ export default function MyProfileScreen() {
           {/* Sign Out Button */}
           {!isEditing && (
             <View style={styles.buttonContainer}>
+              {onOpenBiodataMaker && (
+                <TouchableOpacity
+                  style={styles.supportBtn}
+                  onPress={onOpenBiodataMaker}
+                >
+                  <Text style={styles.supportBtnText}>Free Marriage Biodata Maker</Text>
+                </TouchableOpacity>
+              )}
+
               <TouchableOpacity
                 style={styles.supportBtn}
                 onPress={() => setSupportVisible(true)}
               >
-                <Text style={styles.supportBtnText}>Contact Support Form</Text>
+                <Text style={styles.supportBtnText}>Help & Support (FAQs / Ticket)</Text>
               </TouchableOpacity>
 
               <TouchableOpacity style={styles.signOutBtn} onPress={handleSignOut}>

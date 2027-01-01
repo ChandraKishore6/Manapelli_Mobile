@@ -148,8 +148,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {
-        currentLoadedUserId = session.user.id;
-        fetchUserData(session.user).finally(() => setLoading(false));
+        fetchUserData(session.user)
+          .then(() => {
+            currentLoadedUserId = session.user.id;
+          })
+          .finally(() => setLoading(false));
       } else {
         setLoading(false);
       }
