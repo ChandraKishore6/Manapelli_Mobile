@@ -13,6 +13,7 @@ import {
   Platform,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { notifySupportTicketAlert } from '../lib/otp-service';
 
 interface SupportModalProps {
   visible: boolean;
@@ -66,6 +67,13 @@ export function SupportModal({
       if (error) {
         Alert.alert('Error', `Failed to submit ticket: ${error.message}`);
       } else {
+        notifySupportTicketAlert({
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          phone: phone.trim() || null,
+          subject: subject.trim(),
+          message: message.trim(),
+        });
         Alert.alert('Ticket Submitted', 'Thank you! Your support ticket has been submitted. Our team will get back to you shortly.');
         onClose();
       }

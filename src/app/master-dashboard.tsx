@@ -16,6 +16,15 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Image } from 'expo-image';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
+import {
+  adminUpdateProfileViaEdge,
+  approveBureauViaEdge,
+  approveProfileViaEdge,
+  deleteBureauViaEdge,
+  deleteProfileViaEdge,
+  rejectBureauViaEdge,
+  resetBureauAdminPasswordViaEdge,
+} from '../lib/admin-service';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
 
 interface Bureau {
@@ -515,6 +524,20 @@ export default function MasterDashboard() {
       if (error) {
         Alert.alert('Update Failed', error.message);
       } else {
+        // Sync updated admin password to Supabase Auth if bureau admin already exists
+        if (
+          editBurPassword &&
+          editBurPassword.trim().length >= 6 &&
+          editBurPassword.trim() !== (selectedBureau.admin_password || '').trim()
+        ) {
+          const pwRes = await resetBureauAdminPasswordViaEdge(
+            selectedBureau.id,
+            editBurPassword.trim(),
+          );
+          if (!pwRes.success) {
+            Alert.alert('Password Sync Warning', pwRes.error || 'Bureau saved, but auth password could not be updated.');
+          }
+        }
         Alert.alert('Success', 'Bureau updated successfully');
         
         // Sync bureau_communities junction table after save
@@ -567,15 +590,12 @@ export default function MasterDashboard() {
         onPress: async () => {
           try {
             setLoading(true);
-            const { error } = await supabase
-              .from('bureaus')
-              .delete()
-              .eq('id', selectedBureau.id);
+            const res = await deleteBureauViaEdge(selectedBureau.id);
 
-            if (error) {
-              Alert.alert('Deletion Failed', error.message);
+            if (!res.success) {
+              Alert.alert('Deletion Failed', res.error || 'Could not delete bureau.');
             } else {
-              Alert.alert('Success', 'Bureau deleted successfully');
+              Alert.alert('Success', 'Bureau and associated accounts deleted successfully.');
               setSelectedBureau(null);
               await fetchMasterData();
             }
@@ -593,31 +613,28 @@ export default function MasterDashboard() {
     if (!selectedProfile) return;
     setSavingProfile(true);
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          full_name: editProfName,
-          dob: editProfDob,
-          gender: editProfGender,
-          community: editProfComm,
-          occupation: editProfOcc || null,
-          salary: editProfSalary ? Number(editProfSalary) : null,
-          salary_currency: editProfSalaryCurr,
-          current_place: editProfCurrPlace || null,
-          native_place: editProfNatPlace || null,
-          phone: editProfPhone || null,
-          email: editProfEmail || null,
-          last_password: editProfPassword || null,
-          status: editProfStatus,
-          rejection_reason: editProfRejection || null,
-          partner_preferences: editProfPartnerPref || null,
-        })
-        .eq('id', selectedProfile.id);
+      const res = await adminUpdateProfileViaEdge(selectedProfile.id, {
+        full_name: editProfName,
+        dob: editProfDob,
+        gender: editProfGender,
+        community: editProfComm,
+        occupation: editProfOcc || null,
+        salary: editProfSalary ? Number(editProfSalary) : null,
+        salary_currency: editProfSalaryCurr,
+        current_place: editProfCurrPlace || null,
+        native_place: editProfNatPlace || null,
+        phone: editProfPhone || null,
+        email: editProfEmail || null,
+        last_password: editProfPassword || null,
+        status: editProfStatus,
+        rejection_reason: editProfRejection || null,
+        partner_preferences: editProfPartnerPref || null,
+      });
 
-      if (error) {
-        Alert.alert('Update Failed', error.message);
+      if (!res.success) {
+        Alert.alert('Update Failed', res.error || 'Could not update profile.');
       } else {
-        Alert.alert('Success', 'Profile updated successfully');
+        Alert.alert('Success', 'Profile updated & synced with login credentials.');
         setIsEditingProfile(false);
         setSelectedProfile(null);
         await fetchMasterData();
@@ -639,15 +656,12 @@ export default function MasterDashboard() {
         onPress: async () => {
           try {
             setLoading(true);
-            const { error } = await supabase
-              .from('profiles')
-              .delete()
-              .eq('id', selectedProfile.id);
+            const res = await deleteProfileViaEdge(selectedProfile.id);
 
-            if (error) {
-              Alert.alert('Deletion Failed', error.message);
+            if (!res.success) {
+              Alert.alert('Deletion Failed', res.error || 'Could not delete profile.');
             } else {
-              Alert.alert('Success', 'Profile deleted successfully');
+              Alert.alert('Success', 'Profile, photos, and login account deleted successfully.');
               setSelectedProfile(null);
               await fetchMasterData();
             }
@@ -688,18 +702,12 @@ export default function MasterDashboard() {
 
     try {
       setLoading(true);
-      const { error } = await supabase
-        .from('bureaus')
-        .update({
-          status: 'approved',
-          admin_password: bureauAdminPassword,
-        })
-        .eq('id', selectedBureau.id);
+      const res = await approveBureauViaEdge(selectedBureau.id, bureauAdminPassword.trim());
 
-      if (error) {
-        Alert.alert('Approval Failed', error.message);
+      if (!res.success) {
+        Alert.alert('Approval Failed', res.error || 'Could not approve bureau.');
       } else {
-        Alert.alert('Bureau Approved', `Access password issued: ${bureauAdminPassword}`);
+        Alert.alert('Bureau Approved ✓', `Admin account activated! Password issued: ${bureauAdminPassword.trim()}`);
         setIsApproveVisible(false);
         setSelectedBureau(null);
         setBureauAdminPassword('');
@@ -735,15 +743,12 @@ export default function MasterDashboard() {
     }
     try {
       setLoading(true);
-      const { error } = await supabase
-        .from('profiles')
-        .update({ status: 'approved', last_password: memberPassword.trim() })
-        .eq('id', selectedProfile.id);
+      const res = await approveProfileViaEdge(selectedProfile.id, memberPassword.trim());
 
-      if (error) {
-        Alert.alert('Approval Failed', error.message);
+      if (!res.success) {
+        Alert.alert('Approval Failed', res.error || 'Could not approve profile.');
       } else {
-        Alert.alert('Member Approved ✓', `Password issued: ${memberPassword.trim()}`);
+        Alert.alert('Member Approved ✓', `Login account activated & welcome email queued. Password: ${memberPassword.trim()}`);
         setIsApproveProfVisible(false);
         setSelectedProfile(null);
         setMemberPassword('');
@@ -767,13 +772,10 @@ export default function MasterDashboard() {
         onPress: async () => {
           try {
             setLoading(true);
-            const { error } = await supabase
-              .from('bureaus')
-              .update({ status: 'rejected' })
-              .eq('id', selectedBureau.id);
+            const res = await rejectBureauViaEdge(selectedBureau.id);
 
-            if (error) {
-              Alert.alert('Rejection Failed', error.message);
+            if (!res.success) {
+              Alert.alert('Rejection Failed', res.error || 'Could not reject bureau.');
             } else {
               Alert.alert('Success', 'Bureau application rejected.');
               setSelectedBureau(null);

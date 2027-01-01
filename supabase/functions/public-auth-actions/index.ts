@@ -1,0 +1,720 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+import nodemailer from "npm:nodemailer@6.9.16";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const jsonResponse = (body: Record<string, unknown>, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+
+const DOMAIN_TYPOS: Record<string, string> = {
+  "gamil.com": "gmail.com",
+  "gmal.com": "gmail.com",
+  "gmaill.com": "gmail.com",
+  "gamil.co": "gmail.com",
+  "gmai.com": "gmail.com",
+  "gmai.co": "gmail.com",
+  "yaho.com": "yahoo.com",
+  "yahooo.com": "yahoo.com",
+  "yahoo.co": "yahoo.com",
+  "yaho.co.in": "yahoo.co.in",
+  "hotmial.com": "hotmail.com",
+  "hotmai.com": "hotmail.com",
+  "outlok.com": "outlook.com",
+  "outloo.com": "outlook.com",
+  "iclaud.com": "icloud.com",
+  "iclou.com": "icloud.com",
+};
+
+const DISPOSABLE_DOMAINS = new Set([
+  "mailinator.com",
+  "tempmail.com",
+  "10minutemail.com",
+  "guerrillamail.com",
+  "trashmail.com",
+  "yopmail.com",
+  "dispostable.com",
+  "getnada.com",
+  "temp-mail.org",
+  "fakemailgenerator.com",
+  "maildrop.cc",
+  "throwawaymail.com",
+  "boun.cr",
+  "sharklasers.com",
+]);
+
+function validateEmailForBouncePrevention(rawEmail: string): {
+  isValid: boolean;
+  cleanEmail: string;
+  error?: string;
+  suggestedCorrection?: string;
+} {
+  const cleanEmail = (rawEmail || "").trim().toLowerCase();
+  if (!cleanEmail) {
+    return { isValid: false, cleanEmail, error: "Email address is required" };
+  }
+  if (cleanEmail.endsWith("@phone.manapelli.in")) {
+    return {
+      isValid: false,
+      cleanEmail,
+      error: "Cannot send email to synthetic phone address.",
+    };
+  }
+  const emailRegex =
+    /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+  if (!emailRegex.test(cleanEmail)) {
+    return {
+      isValid: false,
+      cleanEmail,
+      error: "Please enter a valid email format (e.g. name@gmail.com)",
+    };
+  }
+  const [localPart, domain] = cleanEmail.split("@");
+  if (DISPOSABLE_DOMAINS.has(domain)) {
+    return {
+      isValid: false,
+      cleanEmail,
+      error:
+        "Temporary or disposable email addresses are not allowed. Please use your real email.",
+    };
+  }
+  if (DOMAIN_TYPOS[domain]) {
+    const suggestedCorrection = `${localPart}@${DOMAIN_TYPOS[domain]}`;
+    return {
+      isValid: false,
+      cleanEmail,
+      error: `Did you mean ${suggestedCorrection}? Please double-check your email domain.`,
+      suggestedCorrection,
+    };
+  }
+  return { isValid: true, cleanEmail };
+}
+
+function normalizePhoneNumber(rawPhone?: string | null): string {
+  if (!rawPhone) return "";
+  const digits = rawPhone.replace(/[^0-9]/g, "");
+  if (digits.length === 10) return digits;
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+  return digits;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getSupabaseAdmin() {
+  const url = Deno.env.get("SUPABASE_URL") ?? "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+async function findAuthUserByEmail(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  email: string,
+) {
+  const target = email.trim().toLowerCase();
+  let page = 1;
+  while (page <= 10) {
+    const { data, error } = await supabaseAdmin.auth.admin.listUsers({
+      page,
+      perPage: 1000,
+    });
+    if (error || !data?.users?.length) break;
+    const match = data.users.find((u) => u.email?.toLowerCase() === target);
+    if (match) return match;
+    if (data.users.length < 1000) break;
+    page += 1;
+  }
+  return null;
+}
+
+let zeptoExhaustedUntil = 0;
+
+async function sendEmail(
+  to: string,
+  subject: string,
+  html: string,
+): Promise<{ success: boolean; error?: string; provider?: string }> {
+  if (to.endsWith("@phone.manapelli.in")) {
+    return { success: false, error: "Skipping synthetic phone email" };
+  }
+
+  const zeptoKey = Deno.env.get("ZEPTOMAIL_API_KEY") ?? "";
+  const senderEmail = Deno.env.get("ZEPTOMAIL_SENDER_EMAIL") || "hello@manapelli.in";
+
+  if (zeptoKey && Date.now() >= zeptoExhaustedUntil) {
+    try {
+      const res = await fetch("https://cpaas.zoho.in/v1.1/email", {
+        method: "POST",
+        headers: {
+          Authorization: zeptoKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: { address: senderEmail, name: "ManaPelli" },
+          to: [{ email_address: { address: to } }],
+          subject,
+          htmlbody: html,
+        }),
+      });
+      if (res.ok) {
+        return { success: true, provider: "zeptomail" };
+      }
+      const errText = await res.text();
+      console.error("[ZeptoMail] API error:", res.status, errText);
+      if (
+        res.status === 429 ||
+        errText.includes("TM_5001") ||
+        errText.includes("Credit exhausted")
+      ) {
+        zeptoExhaustedUntil = Date.now() + 60 * 60 * 1000;
+      }
+    } catch (err) {
+      console.error("[ZeptoMail] Exception:", err);
+    }
+  }
+
+  // Zoho SMTP fallback
+  const smtpUser = Deno.env.get("ZOHO_SMTP_USER") || senderEmail;
+  const smtpPass = Deno.env.get("ZOHO_SMTP_PASS") ?? "";
+  if (!smtpPass) {
+    return {
+      success: false,
+      error: "Email service is temporarily unavailable. Please try again later.",
+    };
+  }
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host: "smtp.zoho.in",
+      port: 465,
+      secure: true,
+      auth: { user: smtpUser, pass: smtpPass },
+    });
+    await transporter.sendMail({
+      from: `"ManaPelli" <${smtpUser}>`,
+      to,
+      subject,
+      html,
+    });
+    return { success: true, provider: "zoho_smtp" };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to send email";
+    console.error("[ZohoSMTP] Error:", message);
+    return { success: false, error: message };
+  }
+}
+
+async function postTelegramMessage(message: string): Promise<boolean> {
+  const token = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
+  const chatId = Deno.env.get("TELEGRAM_CHAT_ID") ?? "";
+  if (!token || !chatId) {
+    console.warn("[Telegram] Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID");
+    return false;
+  }
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: message,
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+      }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.error("[Telegram] Error:", err);
+    return false;
+  }
+}
+
+function generateOtp(): string {
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return String(100000 + (arr[0] % 900000));
+}
+
+function otpEmailHtml(title: string, intro: string, otpCode: string, validityMinutes: number) {
+  return `
+    <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:500px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;background-color:#ffffff;">
+      <div style="text-align:center;margin-bottom:20px;">
+        <h1 style="color:#8B1E3F;margin:0;font-size:24px;font-weight:700;">ManaPelli</h1>
+        <p style="color:#64748b;font-size:13px;margin:4px 0 0;text-transform:uppercase;letter-spacing:1px;">${escapeHtml(title)}</p>
+      </div>
+      <p style="color:#334155;font-size:15px;line-height:1.5;margin-bottom:20px;">${escapeHtml(intro)}</p>
+      <div style="background-color:#FFF0F3;border:2px dashed #F8C8D2;padding:18px;text-align:center;border-radius:10px;margin:24px 0;">
+        <span style="font-size:32px;font-weight:800;letter-spacing:8px;color:#8B1E3F;font-family:monospace;">${otpCode}</span>
+      </div>
+      <p style="color:#64748b;font-size:13px;line-height:1.5;">
+        This verification code will expire in ${validityMinutes} minutes. If you did not request this code, please ignore this email.
+      </p>
+    </div>`;
+}
+
+function passwordResetSuccessHtml(cleanEmail: string) {
+  return `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background-color:#f8fafc;font-family:'Segoe UI',Arial,sans-serif;">
+  <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;padding:32px 16px;">
+    <tr><td align="center">
+      <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width:520px;background-color:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;">
+        <tr><td style="padding:28px 24px 20px;text-align:center;border-bottom:1px solid #f1f5f9;">
+          <h1 style="color:#8B1E3F;font-size:26px;font-weight:700;margin:0;font-family:Georgia,serif;">ManaPelli</h1>
+          <p style="color:#64748b;font-size:12px;margin:4px 0 0;text-transform:uppercase;letter-spacing:1px;font-weight:600;">Security Notification</p>
+        </td></tr>
+        <tr><td style="padding:24px;">
+          <div style="background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:20px;text-align:center;margin-bottom:20px;">
+            <h2 style="color:#166534;font-size:17px;font-weight:700;margin:0 0 4px;">Password Updated</h2>
+            <p style="color:#15803d;font-size:13px;margin:0;">Your ManaPelli account password has been changed successfully.</p>
+          </div>
+          <p style="color:#334155;font-size:14px;line-height:1.6;margin:0 0 16px;">
+            This email confirms that the password for your ManaPelli account (<strong>${escapeHtml(cleanEmail)}</strong>) was changed successfully. You can now sign in using your new password.
+          </p>
+          <p style="color:#475569;font-size:12px;line-height:1.5;margin:0;">
+            If you did not request this change, please reset your password immediately or contact support@manapelli.in.
+          </p>
+        </td></tr>
+        <tr><td style="background-color:#f8fafc;padding:16px 24px;text-align:center;border-top:1px solid #e2e8f0;">
+          <p style="margin:0;font-size:12px;color:#94a3b8;">© ${new Date().getFullYear()} ManaPelli · manapelli.in</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+  if (req.method !== "POST") {
+    return jsonResponse({ success: false, error: "Method not allowed" }, 405);
+  }
+
+  try {
+    const body = await req.json();
+    const action = String(body?.action ?? "");
+    const supabaseAdmin = getSupabaseAdmin();
+
+    // Lightweight honeypot check for public submission actions
+    if (body?.honeypot && String(body.honeypot).trim() !== "") {
+      return jsonResponse({ success: false, error: "Automated submission detected." }, 400);
+    }
+
+    switch (action) {
+      case "send_registration_otp": {
+        const validation = validateEmailForBouncePrevention(String(body?.email ?? ""));
+        if (!validation.isValid) {
+          return jsonResponse({
+            success: false,
+            error: validation.error,
+            suggestedCorrection: validation.suggestedCorrection,
+          });
+        }
+        const cleanEmail = validation.cleanEmail;
+
+        const { data: manaProfile } = await supabaseAdmin
+          .from("profiles")
+          .select("id")
+          .ilike("email", cleanEmail)
+          .limit(1)
+          .maybeSingle();
+
+        const authUser = manaProfile ? null : await findAuthUserByEmail(supabaseAdmin, cleanEmail);
+
+        if (manaProfile || authUser) {
+          return jsonResponse({
+            success: false,
+            isAlreadyRegistered: true,
+            email: cleanEmail,
+            error: "An account with this email already exists in ManaPelli! Please log in.",
+          });
+        }
+
+        const otpCode = generateOtp();
+        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+        const { error: upsertErr } = await supabaseAdmin
+          .from("email_otps")
+          .upsert(
+            {
+              email: cleanEmail,
+              otp_code: otpCode,
+              otp_expires_at: expiresAt,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "email" },
+          );
+
+        if (upsertErr) {
+          console.error("[send_registration_otp] DB error:", upsertErr.message);
+          return jsonResponse({
+            success: false,
+            error: "Failed to generate verification code. Please try again.",
+          });
+        }
+
+        const emailRes = await sendEmail(
+          cleanEmail,
+          "Your ManaPelli Email Verification OTP",
+          otpEmailHtml(
+            "Email Verification Code",
+            "Welcome to ManaPelli Matrimony! Use the 6-digit verification code below to verify your email address and continue creating your profile:",
+            otpCode,
+            10,
+          ),
+        );
+
+        if (!emailRes.success) {
+          return jsonResponse({
+            success: false,
+            error: emailRes.error || "Failed to deliver verification email.",
+          });
+        }
+
+        return jsonResponse({ success: true, email: cleanEmail });
+      }
+
+      case "verify_registration_otp": {
+        const cleanEmail = String(body?.email ?? "").trim().toLowerCase();
+        const cleanOtp = String(body?.otp ?? "").trim();
+        if (!cleanEmail || !/^\d{6}$/.test(cleanOtp)) {
+          return jsonResponse({
+            success: false,
+            error: "Please enter the 6-digit OTP code sent to your email.",
+          });
+        }
+
+        const { data: entry, error: fetchErr } = await supabaseAdmin
+          .from("email_otps")
+          .select("otp_code, otp_expires_at")
+          .eq("email", cleanEmail)
+          .maybeSingle();
+
+        if (fetchErr || !entry || !entry.otp_code || entry.otp_code !== cleanOtp) {
+          return jsonResponse({
+            success: false,
+            error: "Invalid 6-digit OTP code. Please check and try again.",
+          });
+        }
+        if (entry.otp_expires_at && new Date(entry.otp_expires_at) < new Date()) {
+          return jsonResponse({
+            success: false,
+            error: "OTP code has expired. Please request a new verification code.",
+          });
+        }
+        return jsonResponse({ success: true, email: cleanEmail });
+      }
+
+      case "send_password_reset_otp": {
+        const validation = validateEmailForBouncePrevention(String(body?.email ?? ""));
+        if (!validation.isValid) {
+          return jsonResponse({
+            success: false,
+            error: validation.error,
+            suggestedCorrection: validation.suggestedCorrection,
+          });
+        }
+        const cleanEmail = validation.cleanEmail;
+
+        const { data: manaProfile } = await supabaseAdmin
+          .from("profiles")
+          .select("id")
+          .ilike("email", cleanEmail)
+          .limit(1)
+          .maybeSingle();
+        const { data: bureauRow } = !manaProfile
+          ? await supabaseAdmin
+              .from("bureaus")
+              .select("id")
+              .or(`contact_email.ilike.${cleanEmail},pending_admin_email.ilike.${cleanEmail}`)
+              .limit(1)
+              .maybeSingle()
+          : { data: null };
+        const authUser =
+          !manaProfile && !bureauRow
+            ? await findAuthUserByEmail(supabaseAdmin, cleanEmail)
+            : null;
+
+        if (!manaProfile && !bureauRow && !authUser) {
+          return jsonResponse({
+            success: false,
+            error:
+              "This email is not registered in our database. Please check your email or create a profile.",
+          });
+        }
+
+        const otpCode = generateOtp();
+        const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+        const { error: upsertErr } = await supabaseAdmin
+          .from("email_otps")
+          .upsert(
+            {
+              email: cleanEmail,
+              otp_code: otpCode,
+              otp_expires_at: expiresAt,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "email" },
+          );
+
+        if (upsertErr) {
+          console.error("[send_password_reset_otp] DB error:", upsertErr.message);
+          return jsonResponse({
+            success: false,
+            error: "Failed to generate password reset code. Please try again.",
+          });
+        }
+
+        const emailRes = await sendEmail(
+          cleanEmail,
+          "Your ManaPelli Password Reset Code",
+          otpEmailHtml(
+            "Password Reset Request",
+            "You requested to reset your ManaPelli account password. Use the 6-digit OTP code below to verify your request:",
+            otpCode,
+            15,
+          ),
+        );
+
+        if (!emailRes.success) {
+          return jsonResponse({
+            success: false,
+            error: emailRes.error || "Failed to deliver password reset email.",
+          });
+        }
+
+        return jsonResponse({ success: true, email: cleanEmail });
+      }
+
+      case "reset_password_with_otp": {
+        const cleanEmail = String(body?.email ?? "").trim().toLowerCase();
+        const cleanOtp = String(body?.otp ?? "").trim();
+        const newPassword = String(body?.newPassword ?? "");
+
+        if (!cleanEmail || !/^\d{6}$/.test(cleanOtp)) {
+          return jsonResponse({
+            success: false,
+            error: "OTP code must be 6 digits.",
+          });
+        }
+        if (newPassword.length < 6 || newPassword.length > 72) {
+          return jsonResponse({
+            success: false,
+            error: "Password must be at least 6 characters.",
+          });
+        }
+
+        const { data: entry, error: fetchErr } = await supabaseAdmin
+          .from("email_otps")
+          .select("otp_code, otp_expires_at")
+          .eq("email", cleanEmail)
+          .maybeSingle();
+
+        if (fetchErr || !entry || !entry.otp_code || entry.otp_code !== cleanOtp) {
+          return jsonResponse({
+            success: false,
+            error: "Invalid or missing 6-digit OTP code. Please check and try again.",
+          });
+        }
+        if (entry.otp_expires_at && new Date(entry.otp_expires_at) < new Date()) {
+          return jsonResponse({
+            success: false,
+            error: "OTP code has expired. Please request a new reset code.",
+          });
+        }
+
+        // Delete used OTP immediately
+        await supabaseAdmin.from("email_otps").delete().eq("email", cleanEmail);
+
+        // Locate auth user (via profile.user_id first, then admin list)
+        const { data: profileRow } = await supabaseAdmin
+          .from("profiles")
+          .select("id, user_id")
+          .ilike("email", cleanEmail)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        let authUserId = (profileRow?.user_id as string | null) ?? null;
+        if (!authUserId) {
+          const matchUser = await findAuthUserByEmail(supabaseAdmin, cleanEmail);
+          authUserId = matchUser?.id ?? null;
+        }
+
+        if (authUserId) {
+          const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(
+            authUserId,
+            { password: newPassword, email_confirm: true },
+          );
+          if (updateErr) {
+            return jsonResponse({ success: false, error: updateErr.message });
+          }
+        } else {
+          const { data: created, error: createErr } = await supabaseAdmin.auth.admin.createUser({
+            email: cleanEmail,
+            password: newPassword,
+            email_confirm: true,
+          });
+          if (createErr) {
+            return jsonResponse({ success: false, error: createErr.message });
+          }
+          authUserId = created.user?.id ?? null;
+        }
+
+        // Keep profiles.last_password in sync (and link user_id if missing)
+        if (profileRow) {
+          const profileUpdate: Record<string, unknown> = {
+            last_password: newPassword,
+            updated_at: new Date().toISOString(),
+          };
+          if (authUserId && !profileRow.user_id) {
+            profileUpdate.user_id = authUserId;
+          }
+          await supabaseAdmin.from("profiles").update(profileUpdate).eq("id", profileRow.id);
+        }
+
+        // Also update bureau admin_password if this email belongs to a bureau admin
+        await supabaseAdmin
+          .from("bureaus")
+          .update({ admin_password: newPassword })
+          .or(`contact_email.ilike.${cleanEmail},pending_admin_email.ilike.${cleanEmail}`);
+
+        // Send confirmation email asynchronously (do not fail reset if email fails)
+        sendEmail(
+          cleanEmail,
+          "Password Changed Successfully - ManaPelli",
+          passwordResetSuccessHtml(cleanEmail),
+        ).catch((err) => console.error("[reset_password_with_otp] Email error:", err));
+
+        return jsonResponse({
+          success: true,
+          message: "Password updated successfully! You can now sign in with your new password.",
+        });
+      }
+
+      case "check_duplicate_phone": {
+        const normalized = normalizePhoneNumber(String(body?.phone ?? ""));
+        if (!normalized || normalized.length < 7) {
+          return jsonResponse({ success: true, exists: false });
+        }
+
+        const { data: matches } = await supabaseAdmin
+          .from("profiles")
+          .select("id, phone")
+          .not("phone", "is", null)
+          .limit(500);
+
+        const exists = (matches ?? []).some(
+          (row) => normalizePhoneNumber(row.phone) === normalized,
+        );
+
+        return jsonResponse({ success: true, exists });
+      }
+
+      case "notify_new_profile": {
+        const profileId = String(body?.profileId ?? "");
+        if (!profileId) {
+          return jsonResponse({ success: false, error: "Missing profileId" }, 400);
+        }
+        const { data: profile } = await supabaseAdmin
+          .from("profiles")
+          .select("full_name, gender, community, email, phone, bureau_id, bureaus(name)")
+          .eq("id", profileId)
+          .maybeSingle();
+
+        if (!profile) {
+          return jsonResponse({ success: false, error: "Profile not found" }, 404);
+        }
+
+        const bureauName = (profile.bureaus as { name?: string } | null)?.name || "Default";
+        const msg = `🔔 <b>New Profile Submitted on ManaPelli (Mobile)!</b>
+
+👤 <b>Candidate:</b> ${escapeHtml(profile.full_name || "N/A")}
+⚧ <b>Gender:</b> ${escapeHtml(profile.gender || "N/A")}
+🏰 <b>Bureau:</b> ${escapeHtml(bureauName)}
+👥 <b>Community:</b> ${escapeHtml(profile.community || "General")}
+📱 <b>Phone:</b> ${escapeHtml(profile.phone || "N/A")}
+📧 <b>Email:</b> ${escapeHtml(profile.email || "N/A")}
+
+🔗 <a href="https://manapelli.in/master">Open Master Admin Dashboard</a>`;
+
+        const sent = await postTelegramMessage(msg);
+        return jsonResponse({ success: true, sent });
+      }
+
+      case "notify_community_request": {
+        const communityName = String(body?.communityName ?? "").trim();
+        if (!communityName) {
+          return jsonResponse({ success: false, error: "Missing communityName" }, 400);
+        }
+        const contactEmail = body?.contactEmail ? String(body.contactEmail).trim() : null;
+        const contactPhone = body?.contactPhone ? String(body.contactPhone).trim() : null;
+        const notes = body?.notes ? String(body.notes).trim() : null;
+
+        const msg = `🏷️ <b>New Community Requested on ManaPelli (Mobile)!</b>
+
+🏰 <b>Community:</b> ${escapeHtml(communityName)}
+📱 <b>Phone:</b> ${escapeHtml(contactPhone || "N/A")}
+📧 <b>Email:</b> ${escapeHtml(contactEmail || "N/A")}
+${notes ? `📝 <b>Notes:</b> ${escapeHtml(notes)}\n` : ""}
+🔗 <a href="https://manapelli.in/master">Review in Master Admin</a>`;
+
+        const sent = await postTelegramMessage(msg);
+        return jsonResponse({ success: true, sent });
+      }
+
+      case "notify_support_ticket": {
+        const name = String(body?.name ?? "").trim();
+        const email = String(body?.email ?? "").trim();
+        const phone = body?.phone ? String(body.phone).trim() : null;
+        const subject = String(body?.subject ?? "General Inquiry").trim();
+        const message = String(body?.message ?? "").trim();
+        if (!name || !email || !message) {
+          return jsonResponse({ success: false, error: "Missing ticket details" }, 400);
+        }
+        const safeMsg = message.length > 500 ? `${message.slice(0, 500)}…` : message;
+
+        const msg = `🆘 <b>New Support Ticket on ManaPelli (Mobile)!</b>
+
+👤 <b>User:</b> ${escapeHtml(name)}
+📌 <b>Subject:</b> ${escapeHtml(subject)}
+📱 <b>Phone:</b> ${escapeHtml(phone || "N/A")}
+📧 <b>Email:</b> ${escapeHtml(email)}
+
+💬 <b>Message:</b>
+<i>${escapeHtml(safeMsg)}</i>
+
+🔗 <a href="https://manapelli.in/master">Open Support Inbox</a>`;
+
+        const sent = await postTelegramMessage(msg);
+        return jsonResponse({ success: true, sent });
+      }
+
+      default:
+        return jsonResponse({ success: false, error: `Unknown action: ${action}` }, 400);
+    }
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Unexpected server error";
+    console.error("[public-auth-actions] Error:", message);
+    return jsonResponse({ success: false, error: message }, 500);
+  }
+});

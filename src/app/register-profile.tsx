@@ -19,7 +19,13 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { HEIGHT_OPTIONS, POPULAR_CURRENCIES } from '../lib/formatters';
-import { sendRegistrationOtp, verifyRegistrationOtp } from '../lib/otp-service';
+import {
+  checkDuplicatePhone,
+  notifyCommunityRequestAlert,
+  notifyNewProfileAlert,
+  sendRegistrationOtp,
+  verifyRegistrationOtp,
+} from '../lib/otp-service';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
 
 interface Community {
@@ -197,6 +203,12 @@ export default function RegisterProfileScreen({
       if (error) {
         Alert.alert('Submission Error', error.message);
       } else {
+        notifyCommunityRequestAlert({
+          communityName: reqCommName.trim(),
+          contactEmail: reqContact.includes('@') ? reqContact.trim() : null,
+          contactPhone: !reqContact.includes('@') ? reqContact.trim() : null,
+          notes: reqNotes.trim() || null,
+        });
         Alert.alert(
           'Request Submitted',
           `Request for "${reqCommName.trim()}" submitted! Admin will review and add it.`
@@ -405,6 +417,19 @@ export default function RegisterProfileScreen({
     }
     setSubmitting(true);
     try {
+      // Duplicate phone check (matching website global phone validation)
+      if (phone.trim()) {
+        const isDuplicatePhone = await checkDuplicatePhone(phone);
+        if (isDuplicatePhone) {
+          Alert.alert(
+            'Phone Already Registered',
+            'A profile with this mobile phone number already exists in ManaPelli. Please sign in or use a different number.'
+          );
+          setSubmitting(false);
+          return;
+        }
+      }
+
       const profileId = generateUUID();
 
       // 1. Upload photos first (if any)
@@ -509,6 +534,9 @@ export default function RegisterProfileScreen({
         } catch (updateErr) {
           console.error('Error updating extended profile fields:', updateErr);
         }
+
+        // Trigger instant Telegram admin alert asynchronously
+        notifyNewProfileAlert(profileId);
 
         setSuccess(true);
       }

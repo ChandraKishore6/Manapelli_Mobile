@@ -20,6 +20,12 @@ import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
+import {
+  adminUpdateProfileViaEdge,
+  approveProfileViaEdge,
+  deleteProfileViaEdge,
+  rejectProfileViaEdge,
+} from '../lib/admin-service';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -447,9 +453,15 @@ export default function BureauDashboard() {
         p_image_paths: uploadedPaths.length > 0 ? uploadedPaths : null,
       });
 
-      // After RPC (which defaults to pending), update status if approved
+      // After RPC (which defaults to pending), activate login account via Edge Function if approved
       if (!error && newMemStatus === 'approved') {
-        await supabase.from('profiles').update({ status: 'approved' }).eq('id', profileId);
+        const approveRes = await approveProfileViaEdge(profileId, newMemPassword || undefined);
+        if (!approveRes.success) {
+          Alert.alert(
+            'Profile Created (Activation Pending)',
+            approveRes.error || 'Member was saved, but activating login credentials failed.',
+          );
+        }
       }
 
       if (error) {
@@ -486,29 +498,26 @@ export default function BureauDashboard() {
     if (!selectedProfile) return;
     setSavingProfile(true);
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          full_name: editFullName,
-          dob: editDob,
-          gender: editGender,
-          community: editCommunity,
-          occupation: editOccupation || null,
-          salary: editSalary ? Number(editSalary) : null,
-          salary_currency: editSalaryCurrency,
-          current_place: editCurrentPlace || null,
-          native_place: editNativePlace || null,
-          partner_preferences: editPartnerPref || null,
-          phone: editPhone || null,
-          email: editEmail || null,
-          last_password: editPassword || null,
-        })
-        .eq('id', selectedProfile.id);
+      const res = await adminUpdateProfileViaEdge(selectedProfile.id, {
+        full_name: editFullName,
+        dob: editDob,
+        gender: editGender,
+        community: editCommunity,
+        occupation: editOccupation || null,
+        salary: editSalary ? Number(editSalary) : null,
+        salary_currency: editSalaryCurrency,
+        current_place: editCurrentPlace || null,
+        native_place: editNativePlace || null,
+        partner_preferences: editPartnerPref || null,
+        phone: editPhone || null,
+        email: editEmail || null,
+        last_password: editPassword || null,
+      });
 
-      if (error) {
-        Alert.alert('Update Failed', error.message);
+      if (!res.success) {
+        Alert.alert('Update Failed', res.error || 'Could not update profile.');
       } else {
-        Alert.alert('Success', 'Profile updated successfully');
+        Alert.alert('Success', 'Profile updated & synced with login credentials.');
         setIsEditingProfile(false);
         setSelectedProfile(null);
         await fetchBureauData();
@@ -530,15 +539,12 @@ export default function BureauDashboard() {
         onPress: async () => {
           try {
             setLoading(true);
-            const { error } = await supabase
-              .from('profiles')
-              .delete()
-              .eq('id', selectedProfile.id);
+            const res = await deleteProfileViaEdge(selectedProfile.id);
 
-            if (error) {
-              Alert.alert('Deletion Failed', error.message);
+            if (!res.success) {
+              Alert.alert('Deletion Failed', res.error || 'Could not delete profile.');
             } else {
-              Alert.alert('Success', 'Profile deleted successfully');
+              Alert.alert('Success', 'Profile, photos, and login account deleted successfully.');
               setSelectedProfile(null);
               await fetchBureauData();
             }
@@ -576,19 +582,12 @@ export default function BureauDashboard() {
 
     try {
       setLoading(true);
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          status: 'approved' as const,
-          last_password: memberPassword.trim(),
-        })
-        .eq('id', selectedProfile.id)
-        .eq('bureau_id', bureauId);
+      const res = await approveProfileViaEdge(selectedProfile.id, memberPassword.trim());
 
-      if (error) {
-        Alert.alert('Approval Failed', error.message);
+      if (!res.success) {
+        Alert.alert('Approval Failed', res.error || 'Could not approve member.');
       } else {
-        Alert.alert('Approved ✓', `Member approved. Issued password: ${memberPassword.trim()}`);
+        Alert.alert('Approved ✓', `Login account activated & welcome email queued. Password: ${memberPassword.trim()}`);
         setIsApproveVisible(false);
         setSelectedProfile(null);
         setMemberPassword('');
@@ -606,19 +605,12 @@ export default function BureauDashboard() {
 
     try {
       setLoading(true);
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          status: 'rejected' as const,
-          rejection_reason: rejectionReason || null,
-        })
-        .eq('id', selectedProfile.id)
-        .eq('bureau_id', bureauId);
+      const res = await rejectProfileViaEdge(selectedProfile.id, rejectionReason || '');
 
-      if (error) {
-        Alert.alert('Rejection Failed', error.message);
+      if (!res.success) {
+        Alert.alert('Rejection Failed', res.error || 'Could not reject profile.');
       } else {
-        Alert.alert('Rejected', 'Matrimony profile has been rejected.');
+        Alert.alert('Rejected', 'Matrimony profile has been rejected and member notified.');
         setIsRejectVisible(false);
         setSelectedProfile(null);
         setRejectionReason('');

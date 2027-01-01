@@ -17,6 +17,7 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { notifyCommunityRequestAlert } from '../lib/otp-service';
 
 interface Community {
   id: string;
@@ -69,6 +70,12 @@ export default function RegisterBureauScreen({ onShowWelcome }: RegisterBureauPr
       if (error) {
         Alert.alert('Submission Error', error.message);
       } else {
+        notifyCommunityRequestAlert({
+          communityName: reqCommName.trim(),
+          contactEmail: reqContact.includes('@') ? reqContact.trim() : null,
+          contactPhone: !reqContact.includes('@') ? reqContact.trim() : null,
+          notes: reqNotes.trim() || null,
+        });
         Alert.alert(
           'Request Submitted',
           `Request for "${reqCommName.trim()}" submitted! Admin will review and add it.`
