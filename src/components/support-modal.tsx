@@ -12,7 +12,9 @@ import {
   KeyboardAvoidingView,
   Linking,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { notifySupportTicketAlert } from '../lib/otp-service';
 
@@ -68,23 +70,37 @@ export function SupportPortalContent({
   const [phone, setPhone] = useState(prefilledPhone);
   const [category, setCategory] = useState<string>('approval');
   const [message, setMessage] = useState('');
-  const [honeypot] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [lastSubmitAt, setLastSubmitAt] = useState(0);
 
+  // Full reset only when modal is explicitly reopened (resetSignal changes)
   useEffect(() => {
-    setName(prefilledName);
-    setEmail(prefilledEmail);
-    setPhone(prefilledPhone);
-    setCategory('approval');
-    setMessage('');
-    setSubmitted(false);
-  }, [resetSignal, prefilledName, prefilledEmail, prefilledPhone]);
+    if (resetSignal > 0) {
+      setTab('ticket');
+      setName(prefilledName);
+      setEmail(prefilledEmail);
+      setPhone(prefilledPhone);
+      setCategory('approval');
+      setMessage('');
+      setSubmitted(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetSignal]);
+
+  // Fill empty fields as profile loads asynchronously without wiping user input
+  useEffect(() => {
+    if (prefilledName) setName((prev) => prev || prefilledName);
+  }, [prefilledName]);
+  useEffect(() => {
+    if (prefilledEmail) setEmail((prev) => prev || prefilledEmail);
+  }, [prefilledEmail]);
+  useEffect(() => {
+    if (prefilledPhone) setPhone((prev) => prev || prefilledPhone);
+  }, [prefilledPhone]);
 
   const handleSubmit = async () => {
-    if (honeypot.trim() !== '') return;
 
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
@@ -318,6 +334,9 @@ export function SupportModal({
   prefilledPhone = '',
 }: SupportModalProps) {
   const [resetSignal, setResetSignal] = useState(0);
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const sheetBodyHeight = Math.min(540, Math.max(360, Math.round(windowHeight * 0.68)));
 
   useEffect(() => {
     if (visible) {
@@ -337,7 +356,7 @@ export function SupportModal({
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.keyboardContainer}
         >
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 12, 20) }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Help & Support</Text>
               <TouchableOpacity
@@ -349,7 +368,7 @@ export function SupportModal({
               </TouchableOpacity>
             </View>
 
-            <View style={{ height: 520, maxHeight: '85%' }}>
+            <View style={{ height: sheetBodyHeight, flexShrink: 1 }}>
               <SupportPortalContent
                 prefilledName={prefilledName}
                 prefilledEmail={prefilledEmail}

@@ -279,7 +279,10 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
       college: p.college || prev.college,
       occupation: p.occupation || prev.occupation,
       employer: p.employer || prev.employer,
-      annualIncome: p.salary ? formatSalary(p.salary, p.salary_currency || 'INR') : prev.annualIncome,
+      annualIncome:
+        p.salary !== null && p.salary !== undefined && Number(p.salary) > 0
+          ? formatSalary(Number(p.salary), p.salary_currency || 'INR')
+          : prev.annualIncome,
       workingCity: p.current_place || prev.workingCity,
       fatherName: p.father_name || prev.fatherName,
       fatherOccupation: p.father_occupation || prev.fatherOccupation,
@@ -299,10 +302,12 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
   };
 
   const handlePickPhoto = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Permission Needed', 'Please allow photo access to add a biodata picture.');
-      return;
+    if (Platform.OS === 'ios') {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission Needed', 'Please allow photo access to add a biodata picture.');
+        return;
+      }
     }
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
@@ -484,6 +489,8 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
                 {renderPreviewRow('Time of Birth', previewData.timeOfBirth)}
                 {renderPreviewRow('Place of Birth', previewData.placeOfBirth)}
                 {renderPreviewRow('Height', previewData.height)}
+                {renderPreviewRow('Complexion', previewData.complexion)}
+                {renderPreviewRow('Blood Group', previewData.bloodGroup)}
                 {renderPreviewRow('Marital Status', previewData.maritalStatus)}
                 {renderPreviewRow('Diet', previewData.diet)}
                 {renderPreviewRow('Languages', previewData.languages)}
@@ -503,7 +510,12 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
                   </>
                 )}
 
-                {(previewData.qualification || previewData.occupation || previewData.annualIncome || previewData.workingCity) && (
+                {(previewData.qualification ||
+                  previewData.college ||
+                  previewData.occupation ||
+                  previewData.employer ||
+                  previewData.annualIncome ||
+                  previewData.workingCity) && (
                   <>
                     <Text style={[styles.previewSection, { color: tpl.accent, borderBottomColor: tpl.border }]}>
                       Education & Career
@@ -517,7 +529,15 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
                   </>
                 )}
 
-                {(previewData.fatherName || previewData.motherName || previewData.nativePlace) && (
+                {(previewData.fatherName ||
+                  previewData.fatherOccupation ||
+                  previewData.motherName ||
+                  previewData.motherOccupation ||
+                  previewData.brothers ||
+                  previewData.sisters ||
+                  previewData.nativePlace ||
+                  previewData.familyValues ||
+                  previewData.familyStatus) && (
                   <>
                     <Text style={[styles.previewSection, { color: tpl.accent, borderBottomColor: tpl.border }]}>
                       Family Background
@@ -527,6 +547,8 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
                     {renderPreviewRow('Brothers', previewData.brothers)}
                     {renderPreviewRow('Sisters', previewData.sisters)}
                     {renderPreviewRow('Native Place', previewData.nativePlace)}
+                    {renderPreviewRow('Family Values', previewData.familyValues)}
+                    {renderPreviewRow('Family Status', previewData.familyStatus)}
                   </>
                 )}
 
@@ -602,7 +624,9 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
                 <TextInput style={styles.input} placeholder="Date of Birth (e.g. 15 June 1998)" placeholderTextColor="#998E90" value={form.dob} onChangeText={(v) => patch({ dob: v })} />
                 <TextInput style={styles.input} placeholder="Time of Birth (e.g. 10:30 AM)" placeholderTextColor="#998E90" value={form.timeOfBirth} onChangeText={(v) => patch({ timeOfBirth: v })} />
                 <TextInput style={styles.input} placeholder="Place of Birth" placeholderTextColor="#998E90" value={form.placeOfBirth} onChangeText={(v) => patch({ placeOfBirth: v })} />
-                <TextInput style={styles.input} placeholder="Height (e.g. 5'6&quot;)" placeholderTextColor="#998E90" value={form.height} onChangeText={(v) => patch({ height: v })} />
+                <TextInput style={styles.input} placeholder={`Height (e.g. 5'6")`} placeholderTextColor="#998E90" value={form.height} onChangeText={(v) => patch({ height: v })} />
+                <TextInput style={styles.input} placeholder="Complexion (Optional)" placeholderTextColor="#998E90" value={form.complexion} onChangeText={(v) => patch({ complexion: v })} />
+                <TextInput style={styles.input} placeholder="Blood Group (Optional, e.g. O+)" placeholderTextColor="#998E90" value={form.bloodGroup} onChangeText={(v) => patch({ bloodGroup: v })} />
                 <TextInput style={styles.input} placeholder="Marital Status" placeholderTextColor="#998E90" value={form.maritalStatus} onChangeText={(v) => patch({ maritalStatus: v })} />
                 <TextInput style={styles.input} placeholder="Diet (Vegetarian / Non-Veg)" placeholderTextColor="#998E90" value={form.diet} onChangeText={(v) => patch({ diet: v })} />
                 <TextInput style={styles.input} placeholder="Languages Known" placeholderTextColor="#998E90" value={form.languages} onChangeText={(v) => patch({ languages: v })} />
@@ -650,6 +674,8 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
                 <TextInput style={styles.input} placeholder="Brothers" placeholderTextColor="#998E90" value={form.brothers} onChangeText={(v) => patch({ brothers: v })} />
                 <TextInput style={styles.input} placeholder="Sisters" placeholderTextColor="#998E90" value={form.sisters} onChangeText={(v) => patch({ sisters: v })} />
                 <TextInput style={styles.input} placeholder="Native Place" placeholderTextColor="#998E90" value={form.nativePlace} onChangeText={(v) => patch({ nativePlace: v })} />
+                <TextInput style={styles.input} placeholder="Family Values (e.g. Traditional / Moderate)" placeholderTextColor="#998E90" value={form.familyValues} onChangeText={(v) => patch({ familyValues: v })} />
+                <TextInput style={styles.input} placeholder="Family Status (e.g. Upper Middle Class)" placeholderTextColor="#998E90" value={form.familyStatus} onChangeText={(v) => patch({ familyStatus: v })} />
               </View>
 
               <View style={styles.sectionCard}>

@@ -106,7 +106,7 @@ async function invokeFn<T = any>(
   fnName: 'public-auth-actions' | 'vendor-actions' | 'admin-actions',
   body: Record<string, unknown>,
   fallbackError: string,
-): Promise<{ success: boolean; data?: T; error?: string; statusCode?: number }> {
+): Promise<{ success: boolean; data?: T; error?: string }> {
   try {
     const { data, error } = await supabase.functions.invoke(fnName, { body });
     if (error) {

@@ -94,7 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchUserData = async (currentUser: User) => {
+  const fetchUserData = async (currentUser: User): Promise<boolean> => {
     try {
       // 1. Fetch user role
       const { data: rolesData, error: roleError } = await supabase
@@ -123,8 +123,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(prof);
         registerForPushNotificationsAsync(prof.id);
       }
+
+      return !roleError && !profileError;
     } catch (err) {
       console.error('Failed to fetch user supplementary data:', err);
+      return false;
     }
   };
 
@@ -149,8 +152,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(session?.user ?? null);
       if (session?.user) {
         fetchUserData(session.user)
-          .then(() => {
-            currentLoadedUserId = session.user.id;
+          .then((ok) => {
+            if (ok) currentLoadedUserId = session.user.id;
           })
           .finally(() => setLoading(false));
       } else {
@@ -169,12 +172,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const isNewUser = currentSession.user.id !== currentLoadedUserId;
           if (event === 'SIGNED_IN' && isNewUser) {
             setLoading(true);
-            await fetchUserData(currentSession.user);
-            currentLoadedUserId = currentSession.user.id;
+            const ok = await fetchUserData(currentSession.user);
+            if (ok) currentLoadedUserId = currentSession.user.id;
             setLoading(false);
           } else if (isNewUser) {
-            await fetchUserData(currentSession.user);
-            currentLoadedUserId = currentSession.user.id;
+            const ok = await fetchUserData(currentSession.user);
+            if (ok) currentLoadedUserId = currentSession.user.id;
           }
         } else {
           currentLoadedUserId = null;
