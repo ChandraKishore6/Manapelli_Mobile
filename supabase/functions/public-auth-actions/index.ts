@@ -1128,6 +1128,229 @@ ${notes ? `📝 <b>Notes:</b> ${escapeHtml(notes)}\n` : ""}
         return jsonResponse({ success: true, sent });
       }
 
+      case "list_public_vendors": {
+        const category = String(body?.category ?? "all").trim();
+        const cityFilter = String(body?.city ?? "").trim().toLowerCase();
+        const search = String(body?.q ?? "").trim().toLowerCase();
+        const maxPriceNum = body?.maxPrice != null ? Number(body.maxPrice) : 0;
+        const limitNum = body?.limit != null ? Math.min(Math.max(Number(body.limit), 1), 100) : 0;
+
+        let query = supabaseAdmin
+          .from("vendors")
+          .select(
+            "id, category, business_name, slug, owner_name, email, phone, whatsapp, city, service_cities, travels_outstation, experience_years, starting_price, about, instagram_url, youtube_url, website_url, cover_image_url, cover_image_path, specialties, details, packages, status, is_verified, is_featured, created_at, approved_at",
+          )
+          .eq("status", "approved")
+          .order("is_featured", { ascending: false })
+          .order("is_verified", { ascending: false })
+          .order("created_at", { ascending: false });
+
+        if (category && category !== "all") {
+          query = query.eq("category", category);
+        }
+
+        const { data: rows, error: vErr } = await query;
+        if (vErr) {
+          console.error("[list_public_vendors] DB error:", vErr.message);
+          return jsonResponse({ success: false, error: vErr.message }, 500);
+        }
+
+        let list = (rows ?? []).map((v: Record<string, unknown>) => ({
+          ...v,
+          service_cities: Array.isArray(v.service_cities) ? v.service_cities : [],
+          specialties: Array.isArray(v.specialties) ? v.specialties : [],
+          packages: Array.isArray(v.packages) ? v.packages : [],
+          details: v.details && typeof v.details === "object" ? v.details : {},
+        }));
+
+        if (cityFilter) {
+          list = list.filter((v: Record<string, unknown>) => {
+            if (v.travels_outstation) return true;
+            if (String(v.city ?? "").toLowerCase().includes(cityFilter)) return true;
+            const scs = v.service_cities as string[];
+            return scs.some((sc) => String(sc).toLowerCase().includes(cityFilter));
+          });
+        }
+
+        if (search) {
+          list = list.filter((v: Record<string, unknown>) => {
+            const hay = [
+              String(v.business_name ?? ""),
+              String(v.owner_name ?? ""),
+              String(v.city ?? ""),
+              ...(v.service_cities as string[]),
+              ...(v.specialties as string[]),
+              String(v.about ?? ""),
+            ]
+              .join(" ")
+              .toLowerCase();
+            return hay.includes(search);
+          });
+        }
+
+        if (Number.isFinite(maxPriceNum) && maxPriceNum > 0) {
+          list = list.filter(
+            (v: Record<string, unknown>) =>
+              v.starting_price != null && Number(v.starting_price) <= maxPriceNum,
+          );
+        }
+
+        if (Number.isFinite(limitNum) && limitNum > 0) {
+          list = list.slice(0, limitNum);
+        }
+
+        return jsonResponse({ success: true, vendors: list });
+      }
+
+      case "get_public_vendor_by_slug": {
+        const slug = String(body?.slug ?? "").trim();
+        if (!slug) {
+          return jsonResponse({ success: false, error: "Missing vendor slug." }, 400);
+        }
+
+        const { data: vendor, error: vErr } = await supabaseAdmin
+          .from("vendors")
+          .select(
+            "id, category, business_name, slug, owner_name, email, phone, whatsapp, city, service_cities, travels_outstation, experience_years, starting_price, about, instagram_url, youtube_url, website_url, cover_image_url, cover_image_path, specialties, details, packages, status, is_verified, is_featured, created_at, approved_at",
+          )
+          .eq("slug", slug)
+          .eq("status", "approved")
+          .maybeSingle();
+
+        if (vErr) {
+          console.error("[get_public_vendor_by_slug] DB error:", vErr.message);
+          return jsonResponse({ success: false, error: vErr.message }, 500);
+        }
+        if (!vendor) {
+          return jsonResponse({ success: true, vendor: null });
+        }
+
+        const { data: images } = await supabaseAdmin
+          .from("vendor_images")
+          .select("id, storage_path, public_url, caption, is_cover, sort_order")
+          .eq("vendor_id", vendor.id)
+          .order("is_cover", { ascending: false })
+          .order("sort_order", { ascending: true });
+
+        return jsonResponse({
+          success: true,
+          vendor: {
+            ...vendor,
+            service_cities: Array.isArray(vendor.service_cities) ? vendor.service_cities : [],
+            specialties: Array.isArray(vendor.specialties) ? vendor.specialties : [],
+            packages: Array.isArray(vendor.packages) ? vendor.packages : [],
+            details: vendor.details && typeof vendor.details === "object" ? vendor.details : {},
+            images: images ?? [],
+          },
+        });
+      }
+
+      case "submit_vendor_inquiry": {
+        const vendorId = String(body?.vendorId ?? "").trim();
+        const customerName = String(body?.customerName ?? "").trim().slice(0, 100);
+        const customerPhoneRaw = String(body?.customerPhone ?? "").trim().slice(0, 30);
+        const customerEmail = String(body?.customerEmail ?? "").trim().toLowerCase().slice(0, 160);
+        const eventDate = String(body?.eventDate ?? "").trim().slice(0, 40);
+        const eventCity = String(body?.eventCity ?? "").trim().slice(0, 100);
+        const eventType = String(body?.eventType ?? "").trim().slice(0, 80);
+        const budget = String(body?.budget ?? "").trim().slice(0, 60);
+        const message = String(body?.message ?? "").trim().slice(0, 1000);
+
+        const uuidRegex =
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (!uuidRegex.test(vendorId)) {
+          return jsonResponse({ success: false, error: "Invalid vendor selected." }, 400);
+        }
+        if (customerName.length < 2) {
+          return jsonResponse({ success: false, error: "Please enter your name." }, 400);
+        }
+        if (customerPhoneRaw.replace(/\D/g, "").length < 6) {
+          return jsonResponse({ success: false, error: "Please enter a valid phone number." }, 400);
+        }
+        if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+          return jsonResponse({ success: false, error: "Please enter a valid email address." }, 400);
+        }
+
+        const { data: vendor, error: vErr } = await supabaseAdmin
+          .from("vendors")
+          .select("id, business_name, category, email, status, slug")
+          .eq("id", vendorId)
+          .eq("status", "approved")
+          .maybeSingle();
+
+        if (vErr || !vendor) {
+          return jsonResponse({ success: false, error: "Vendor not found or unavailable." }, 404);
+        }
+
+        const phone = normalizePhoneNumber(customerPhoneRaw) || customerPhoneRaw;
+
+        const { data: inserted, error: iErr } = await supabaseAdmin
+          .from("vendor_inquiries")
+          .insert({
+            vendor_id: vendor.id,
+            customer_name: customerName,
+            customer_phone: phone,
+            customer_email: customerEmail || null,
+            event_date: eventDate || null,
+            event_city: eventCity || null,
+            event_type: eventType || null,
+            budget: budget || null,
+            message: message || null,
+            status: "new",
+          })
+          .select("id")
+          .single();
+
+        if (iErr) {
+          console.error("[submit_vendor_inquiry] DB error:", iErr.message);
+          return jsonResponse({ success: false, error: iErr.message }, 500);
+        }
+
+        const catLabel =
+          vendor.category === "photographer"
+            ? "Photographer"
+            : vendor.category === "makeup_artist"
+              ? "Makeup Artist"
+              : "Wedding Vendor";
+
+        const tgMsg = `🎉 <b>New Wedding Vendor Inquiry (Mobile)!</b>
+
+🏢 <b>Vendor:</b> ${escapeHtml(vendor.business_name)} (${escapeHtml(catLabel)})
+👤 <b>Customer:</b> ${escapeHtml(customerName)}
+📱 <b>Phone:</b> ${escapeHtml(phone)}
+${eventType ? `💍 <b>Event:</b> ${escapeHtml(eventType)}\n` : ""}${eventDate ? `📅 <b>Date:</b> ${escapeHtml(eventDate)}\n` : ""}${eventCity ? `📍 <b>City:</b> ${escapeHtml(eventCity)}\n` : ""}${budget ? `💰 <b>Budget:</b> ${escapeHtml(budget)}\n` : ""}
+🔗 <a href="https://manapelli.in/master">Open Master Admin</a>`;
+
+        postTelegramMessage(tgMsg).catch(() => {});
+
+        if (vendor.email) {
+          sendEmail(
+            vendor.email,
+            `New Wedding Inquiry on ManaPelli from ${customerName}`,
+            `<div style="font-family:'Segoe UI',Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937;">
+              <h2 style="color:#8B1E3F;">New Inquiry for ${escapeHtml(vendor.business_name)}</h2>
+              <p>A family on <strong>ManaPelli</strong> is interested in your services:</p>
+              <table style="width:100%;border-collapse:collapse;margin:16px 0;">
+                <tr><td style="padding:6px 0;color:#6b7280;">Name</td><td style="padding:6px 0;font-weight:600;">${escapeHtml(customerName)}</td></tr>
+                <tr><td style="padding:6px 0;color:#6b7280;">Phone</td><td style="padding:6px 0;font-weight:600;">${escapeHtml(phone)}</td></tr>
+                ${customerEmail ? `<tr><td style="padding:6px 0;color:#6b7280;">Email</td><td style="padding:6px 0;">${escapeHtml(customerEmail)}</td></tr>` : ""}
+                ${eventType ? `<tr><td style="padding:6px 0;color:#6b7280;">Event</td><td style="padding:6px 0;">${escapeHtml(eventType)}</td></tr>` : ""}
+                ${eventDate ? `<tr><td style="padding:6px 0;color:#6b7280;">Event Date</td><td style="padding:6px 0;">${escapeHtml(eventDate)}</td></tr>` : ""}
+                ${eventCity ? `<tr><td style="padding:6px 0;color:#6b7280;">Event City</td><td style="padding:6px 0;">${escapeHtml(eventCity)}</td></tr>` : ""}
+                ${budget ? `<tr><td style="padding:6px 0;color:#6b7280;">Budget</td><td style="padding:6px 0;">${escapeHtml(budget)}</td></tr>` : ""}
+              </table>
+              ${message ? `<p style="background:#f9fafb;padding:12px;border-radius:8px;">${escapeHtml(message)}</p>` : ""}
+              <p style="margin-top:20px;">
+                <a href="https://manapelli.in/vendor-login" style="display:inline-block;padding:10px 18px;background:#8B1E3F;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Open Vendor Portal to Manage Lead</a>
+              </p>
+              <p style="font-size:12px;color:#6b7280;margin-top:12px;">Listed on <a href="https://manapelli.in/vendors/${escapeHtml(vendor.slug)}">manapelli.in</a></p>
+            </div>`,
+          ).catch(() => {});
+        }
+
+        return jsonResponse({ success: true, inquiryId: inserted.id });
+      }
+
       default:
         return jsonResponse({ success: false, error: `Unknown action: ${action}` }, 400);
     }

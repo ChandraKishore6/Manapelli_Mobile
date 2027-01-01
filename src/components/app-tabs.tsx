@@ -16,10 +16,14 @@ import InterestsScreen from '../app/interests';
 import ChatsListScreen from '../app/chats';
 import ChatDetailScreen from '../app/chat/[id]';
 import ProfileViewsScreen from '../app/views';
+import VendorsScreen from '../app/vendors';
+import VendorDetailScreen from '../app/vendors/[slug]';
 
 export type NavRoute = 
   | { screen: 'home' }
   | { screen: 'favorites' }
+  | { screen: 'vendors' }
+  | { screen: 'vendor_detail'; slug: string }
   | { screen: 'profile' }
   | { screen: 'interests' }
   | { screen: 'chats' }
@@ -111,13 +115,17 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
     setNavStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
   };
 
-  const switchTab = (tab: 'home' | 'favorites' | 'profile') => {
+  const switchTab = (tab: 'home' | 'favorites' | 'vendors' | 'profile') => {
     setNavStack([{ screen: tab }]);
   };
 
-  const activeTabName = isRootTab && (currentRoute.screen === 'favorites' || currentRoute.screen === 'profile')
-    ? currentRoute.screen
-    : 'home';
+  const activeTabName =
+    isRootTab &&
+    (currentRoute.screen === 'favorites' ||
+      currentRoute.screen === 'vendors' ||
+      currentRoute.screen === 'profile')
+      ? currentRoute.screen
+      : 'home';
 
   const renderActiveScreen = () => {
     switch (currentRoute.screen) {
@@ -135,6 +143,19 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
         return (
           <FavoritesScreen
             onViewProfile={(id) => pushScreen({ screen: 'profile_detail', profileId: id })}
+          />
+        );
+      case 'vendors':
+        return (
+          <VendorsScreen
+            onSelectVendor={(slug) => pushScreen({ screen: 'vendor_detail', slug })}
+          />
+        );
+      case 'vendor_detail':
+        return (
+          <VendorDetailScreen
+            vendorSlug={currentRoute.slug}
+            onBack={popScreen}
           />
         );
       case 'profile':
@@ -215,6 +236,17 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
               </Text>
               <Text style={[styles.tabLabel, activeTabName === 'favorites' && styles.tabActiveText]}>
                 Favorites
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.tabItem}
+              onPress={() => switchTab('vendors')}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.tabIcon}>📸</Text>
+              <Text style={[styles.tabLabel, activeTabName === 'vendors' && styles.tabActiveText]}>
+                Vendors
               </Text>
             </TouchableOpacity>
 

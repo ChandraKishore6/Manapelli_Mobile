@@ -15,12 +15,16 @@ import BureauDashboard from './bureau-dashboard';
 import MasterDashboard from './master-dashboard';
 import PublicProposalScreen from './p/[id]';
 import PublicBureauScreen from './bureau/[slug]';
+import VendorsScreen from './vendors';
+import VendorDetailScreen from './vendors/[slug]';
 
 SplashScreen.preventAutoHideAsync();
 
 function parseDeepLink(url: string | null):
   | { type: 'profile'; id: string }
   | { type: 'bureau'; slug: string }
+  | { type: 'vendors' }
+  | { type: 'vendor_detail'; slug: string }
   | null {
   if (!url) return null;
   try {
@@ -33,6 +37,12 @@ function parseDeepLink(url: string | null):
     }
     if (segments[0] === 'b' && segments[1]) {
       return { type: 'bureau', slug: segments[1] };
+    }
+    if (segments[0] === 'vendors' && segments[1]) {
+      return { type: 'vendor_detail', slug: segments[1] };
+    }
+    if (segments[0] === 'vendors') {
+      return { type: 'vendors' };
     }
     return null;
   } catch {
@@ -49,6 +59,8 @@ function AppContent() {
   const [pendingDeepLink, setPendingDeepLink] = useState<NavRoute | null>(null);
   const [publicProposalId, setPublicProposalId] = useState<string | null>(null);
   const [publicBureauSlug, setPublicBureauSlug] = useState<string | null>(null);
+  const [publicVendorsOpen, setPublicVendorsOpen] = useState(false);
+  const [publicVendorSlug, setPublicVendorSlug] = useState<string | null>(null);
   const colorScheme = useColorScheme();
 
   useEffect(() => {
@@ -69,14 +81,46 @@ function AppContent() {
         if (session && (!role || role.role === 'user')) {
           setPublicProposalId(null);
           setPublicBureauSlug(null);
+          setPublicVendorSlug(null);
+          setPublicVendorsOpen(false);
           setPendingDeepLink({ screen: 'profile_detail', profileId: target.id });
         } else {
           setPublicBureauSlug(null);
+          setPublicVendorSlug(null);
+          setPublicVendorsOpen(false);
           setPublicProposalId(target.id);
         }
       } else if (target.type === 'bureau') {
         setPublicProposalId(null);
+        setPublicVendorSlug(null);
+        setPublicVendorsOpen(false);
         setPublicBureauSlug(target.slug);
+      } else if (target.type === 'vendor_detail') {
+        if (session && (!role || role.role === 'user')) {
+          setPublicProposalId(null);
+          setPublicBureauSlug(null);
+          setPublicVendorSlug(null);
+          setPublicVendorsOpen(false);
+          setPendingDeepLink({ screen: 'vendor_detail', slug: target.slug });
+        } else {
+          setPublicProposalId(null);
+          setPublicBureauSlug(null);
+          setPublicVendorsOpen(false);
+          setPublicVendorSlug(target.slug);
+        }
+      } else if (target.type === 'vendors') {
+        if (session && (!role || role.role === 'user')) {
+          setPublicProposalId(null);
+          setPublicBureauSlug(null);
+          setPublicVendorSlug(null);
+          setPublicVendorsOpen(false);
+          setPendingDeepLink({ screen: 'vendors' });
+        } else {
+          setPublicProposalId(null);
+          setPublicBureauSlug(null);
+          setPublicVendorSlug(null);
+          setPublicVendorsOpen(true);
+        }
       }
     };
 
@@ -131,6 +175,34 @@ function AppContent() {
             setPreselectedCommunityId('');
             setPreselectedBureauId(bureau.id || '');
             setView('register_profile');
+          }}
+        />
+      </ThemeProvider>
+    );
+  }
+
+  if (publicVendorSlug) {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <VendorDetailScreen
+          vendorSlug={publicVendorSlug}
+          onBack={() => {
+            setPublicVendorSlug(null);
+            setPublicVendorsOpen(true);
+          }}
+        />
+      </ThemeProvider>
+    );
+  }
+
+  if (publicVendorsOpen) {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <VendorsScreen
+          onBack={() => setPublicVendorsOpen(false)}
+          onSelectVendor={(slug) => {
+            setPublicVendorsOpen(false);
+            setPublicVendorSlug(slug);
           }}
         />
       </ThemeProvider>
