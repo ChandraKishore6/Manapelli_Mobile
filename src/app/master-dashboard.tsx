@@ -5,26 +5,41 @@ import {
   FlatList,
   Modal,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import {
+  addAdminProfileImageViaEdge,
   adminUpdateProfileViaEdge,
   approveBureauViaEdge,
+  approveCommunityRequestViaEdge,
   approveProfileViaEdge,
+  deleteAdminProfileImageViaEdge,
   deleteBureauViaEdge,
+  deleteCommunityViaEdge,
   deleteProfileViaEdge,
   rejectBureauViaEdge,
+  rejectCommunityRequestViaEdge,
   resetBureauAdminPasswordViaEdge,
+  setAdminCoverImageViaEdge,
+  updateBureauAutoApproveViaEdge,
+  updateCommunityViaEdge,
 } from '../lib/admin-service';
+import { AdminErrorBoundary } from '../components/AdminErrorBoundary';
+import { uploadImageToBucket } from '../lib/image-upload';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
 import { ExtendedBiodataEditor, RichSiblingsEditor } from '../components/BiodataFormComponents';
 import {
@@ -50,6 +65,7 @@ interface Bureau {
   admin_password: string | null;
   logo_url: string | null;
   serves_all_communities?: boolean | null;
+  auto_approve_profiles?: boolean | null;
 }
 
 interface Profile {
@@ -106,7 +122,39 @@ interface Community {
   id: string;
   name: string;
   slug: string;
+  sort_order?: number | null;
   is_active: boolean;
+}
+
+interface CommunityRequest {
+  id: string;
+  community_name: string;
+  contact_email: string | null;
+  contact_phone: string | null;
+  notes: string | null;
+  status: string;
+  created_at: string;
+}
+
+interface BiodataSubmission {
+  id: string;
+  full_name: string;
+  gender: string | null;
+  dob: string | null;
+  caste: string | null;
+  phone: string | null;
+  email: string | null;
+  working_city: string | null;
+  native_place: string | null;
+  qualification: string | null;
+  occupation: string | null;
+  annual_income: string | null;
+  father_name: string | null;
+  mother_name: string | null;
+  template_id: string;
+  download_count: number | null;
+  created_at: string;
+  last_downloaded_at: string | null;
 }
 
 interface SupportTicket {
@@ -120,16 +168,90 @@ interface SupportTicket {
   created_at: string;
 }
 
+const MASTER_TAB_STORAGE_KEY = '@manapelli_master_tab';
+
+type MasterTab =
+  | 'pending_bureaus'
+  | 'all_bureaus'
+  | 'auto_approve'
+  | 'profiles'
+  | 'communities'
+  | 'requested_communities'
+  | 'biodata_downloads'
+  | 'add_bureau'
+  | 'add_member'
+  | 'support_tickets';
+
 export default function MasterDashboard() {
+  return (
+    <AdminErrorBoundary title="Master Dashboard Error">
+      <MasterDashboardInner />
+    </AdminErrorBoundary>
+  );
+}
+
+function MasterDashboardInner() {
   const insets = useSafeAreaInsets();
   const { signOut } = useAuth();
   const [loading, setLoading] = useState(true);
   const [bureaus, setBureaus] = useState<Bureau[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
+  const [communityRequests, setCommunityRequests] = useState<CommunityRequest[]>([]);
+  const [biodataSubmissions, setBiodataSubmissions] = useState<BiodataSubmission[]>([]);
+  const [selectedBiodata, setSelectedBiodata] = useState<BiodataSubmission | null>(null);
   const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
   const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
-  const [activeTab, setActiveTab] = useState<'pending_bureaus' | 'all_bureaus' | 'profiles' | 'communities' | 'add_bureau' | 'add_member' | 'support_tickets'>('pending_bureaus');
+  const [activeTab, setActiveTab] = useState<MasterTab>('pending_bureaus');
+
+  // Search & Filter states
+  const [bureauSearch, setBureauSearch] = useState('');
+  const [bureauStatusFilter, setBureauStatusFilter] = useState<'all' | 'approved' | 'pending' | 'rejected'>('all');
+  const [profileSearch, setProfileSearch] = useState('');
+  const [profileStatusFilter, setProfileStatusFilter] = useState<'all' | 'approved' | 'pending' | 'rejected'>('all');
+  const [profileGenderFilter, setProfileGenderFilter] = useState<'all' | 'male' | 'female'>('all');
+  const [autoApproveSearch, setAutoApproveSearch] = useState('');
+  const [biodataSearch, setBiodataSearch] = useState('');
+  const [togglingBureauId, setTogglingBureauId] = useState<string | null>(null);
+
+  // Community Edit Modal states
+  const [editingCommunity, setEditingCommunity] = useState<Community | null>(null);
+  const [editCommName, setEditCommName] = useState('');
+  const [editCommSortOrder, setEditCommSortOrder] = useState('0');
+  const [editCommActive, setEditCommActive] = useState(true);
+  const [savingCommunity, setSavingCommunity] = useState(false);
+
+  // Add Member Date Picker
+  const [newMemDobDate, setNewMemDobDate] = useState(new Date(1998, 0, 1));
+  const [showNewMemDobPicker, setShowNewMemDobPicker] = useState(false);
+  const [uploadingAdminPhoto, setUploadingAdminPhoto] = useState(false);
+
+  const changeActiveTab = (tab: MasterTab) => {
+    setActiveTab(tab);
+    AsyncStorage.setItem(MASTER_TAB_STORAGE_KEY, tab).catch(() => {});
+  };
+
+  useEffect(() => {
+    AsyncStorage.getItem(MASTER_TAB_STORAGE_KEY)
+      .then((saved) => {
+        const valid: MasterTab[] = [
+          'pending_bureaus',
+          'all_bureaus',
+          'auto_approve',
+          'profiles',
+          'communities',
+          'requested_communities',
+          'biodata_downloads',
+          'add_bureau',
+          'add_member',
+          'support_tickets',
+        ];
+        if (saved && valid.includes(saved as MasterTab)) {
+          setActiveTab(saved as MasterTab);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Bureau Edit States
   const [selectedBureau, setSelectedBureau] = useState<Bureau | null>(null);
@@ -175,7 +297,7 @@ export default function MasterDashboard() {
   const [bureauAdminPassword, setBureauAdminPassword] = useState('');
 
   // Profile Images + Approval
-  const [profileImages, setProfileImages] = useState<{ storage_path: string; is_cover: boolean; sort_order: number; signedUrl?: string }[]>([]);
+  const [profileImages, setProfileImages] = useState<{ id?: string; storage_path: string; is_cover: boolean; sort_order: number; signedUrl?: string }[]>([]);
   const [loadingImages, setLoadingImages] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [isApproveProfVisible, setIsApproveProfVisible] = useState(false);
@@ -296,6 +418,27 @@ export default function MasterDashboard() {
       if (ticketsData) {
         setSupportTickets(ticketsData as SupportTicket[]);
       }
+
+      // 5. Fetch Community Requests
+      const { data: reqData } = await supabase
+        .from('community_requests')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (reqData) {
+        setCommunityRequests(reqData as CommunityRequest[]);
+      }
+
+      // 6. Fetch Biodata Downloads / Submissions (latest 100)
+      const { data: biodataData } = await supabase
+        .from('biodata_submissions')
+        .select(
+          'id, full_name, gender, dob, caste, phone, email, working_city, native_place, qualification, occupation, annual_income, father_name, mother_name, template_id, download_count, created_at, last_downloaded_at',
+        )
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (biodataData) {
+        setBiodataSubmissions(biodataData as BiodataSubmission[]);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -388,7 +531,11 @@ export default function MasterDashboard() {
     setProfileImages([]);
     setCurrentImageIndex(0);
     try {
-      const { data, error } = await supabase.rpc('get_profile_image_urls', { p_profile_id: profileId });
+      const { data, error } = await supabase
+        .from('profile_images')
+        .select('id, storage_path, is_cover, sort_order')
+        .eq('profile_id', profileId)
+        .order('sort_order', { ascending: true });
       if (error || !data || data.length === 0) return;
 
       const paths = data.map((img: any) => img.storage_path);
@@ -402,6 +549,171 @@ export default function MasterDashboard() {
     } finally {
       setLoadingImages(false);
     }
+  };
+
+  const handleAdminAddPhoto = async () => {
+    if (!selectedProfile) return;
+    if (profileImages.length >= 5) {
+      Alert.alert('Limit Reached', 'Maximum 5 photos allowed per profile.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.8,
+    });
+    if (result.canceled || !result.assets?.length) return;
+    setUploadingAdminPhoto(true);
+    try {
+      const asset = result.assets[0];
+      const { path: storagePath, error: upErr } = await uploadImageToBucket(
+        'profile-images',
+        `${selectedProfile.bureau_id}/${selectedProfile.id}`,
+        asset.uri,
+        asset.mimeType,
+      );
+      if (upErr || !storagePath) {
+        Alert.alert('Upload Failed', upErr || 'Could not upload photo.');
+        return;
+      }
+      const res = await addAdminProfileImageViaEdge(selectedProfile.id, storagePath);
+      if (!res.success) {
+        Alert.alert('Failed', res.error || 'Could not attach photo.');
+        return;
+      }
+      await loadProfileImages(selectedProfile.id);
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to upload photo.');
+    } finally {
+      setUploadingAdminPhoto(false);
+    }
+  };
+
+  const handleAdminSetCover = async (img: { id?: string; storage_path: string }) => {
+    if (!selectedProfile || !img.id) return;
+    const res = await setAdminCoverImageViaEdge(img.id);
+    if (!res.success) {
+      Alert.alert('Failed', res.error || 'Could not set cover photo.');
+      return;
+    }
+    await loadProfileImages(selectedProfile.id);
+  };
+
+  const handleAdminDeletePhoto = async (img: { id?: string; storage_path: string }) => {
+    if (!selectedProfile) return;
+    Alert.alert('Delete Photo', 'Remove this photo from the candidate profile?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const res = await deleteAdminProfileImageViaEdge({
+            imageId: img.id,
+            profileId: selectedProfile.id,
+            storagePath: img.storage_path,
+          });
+          if (!res.success) {
+            Alert.alert('Failed', res.error || 'Could not delete photo.');
+            return;
+          }
+          await loadProfileImages(selectedProfile.id);
+        },
+      },
+    ]);
+  };
+
+  const handleToggleBureauAutoApprove = async (bureauId: string, nextValue: boolean) => {
+    setTogglingBureauId(bureauId);
+    try {
+      const res = await updateBureauAutoApproveViaEdge(bureauId, nextValue);
+      if (!res.success) {
+        Alert.alert('Update Failed', res.error || 'Could not update auto-approve setting.');
+        return;
+      }
+      setBureaus((prev) =>
+        prev.map((b) => (b.id === bureauId ? { ...b, auto_approve_profiles: nextValue } : b)),
+      );
+      if (selectedBureau?.id === bureauId) {
+        setSelectedBureau((prev) => (prev ? { ...prev, auto_approve_profiles: nextValue } : null));
+      }
+    } finally {
+      setTogglingBureauId(null);
+    }
+  };
+
+  const handleApproveCommRequest = async (reqRow: CommunityRequest) => {
+    const res = await approveCommunityRequestViaEdge(reqRow.id);
+    if (!res.success) {
+      Alert.alert('Approval Failed', res.error || 'Could not approve request.');
+      return;
+    }
+    Alert.alert('Approved', `"${reqRow.community_name}" has been added to Communities.`);
+    await fetchMasterData();
+  };
+
+  const handleRejectCommRequest = async (reqRow: CommunityRequest) => {
+    const res = await rejectCommunityRequestViaEdge(reqRow.id);
+    if (!res.success) {
+      Alert.alert('Reject Failed', res.error || 'Could not reject request.');
+      return;
+    }
+    await fetchMasterData();
+  };
+
+  const handleOpenEditCommunity = (comm: Community) => {
+    setEditingCommunity(comm);
+    setEditCommName(comm.name);
+    setEditCommSortOrder(String(comm.sort_order ?? 0));
+    setEditCommActive(comm.is_active);
+  };
+
+  const handleSaveCommunityEdit = async () => {
+    if (!editingCommunity || editCommName.trim().length < 2) {
+      Alert.alert('Invalid Name', 'Community name must be at least 2 characters.');
+      return;
+    }
+    setSavingCommunity(true);
+    try {
+      const res = await updateCommunityViaEdge(editingCommunity.id, {
+        name: editCommName.trim(),
+        sortOrder: parseInt(editCommSortOrder, 10) || 0,
+        isActive: editCommActive,
+      });
+      if (!res.success) {
+        Alert.alert('Update Failed', res.error || 'Could not update community.');
+        return;
+      }
+      setEditingCommunity(null);
+      await fetchMasterData();
+    } finally {
+      setSavingCommunity(false);
+    }
+  };
+
+  const handleDeleteCommunity = (comm: Community) => {
+    Alert.alert(
+      'Delete Community',
+      `Delete "${comm.name}"? If profiles still use it, it will be deactivated instead.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const res = await deleteCommunityViaEdge(comm.id);
+            if (!res.success) {
+              Alert.alert('Delete Failed', res.error || 'Could not delete community.');
+              return;
+            }
+            if (res.data?.deactivatedOnly) {
+              Alert.alert('Deactivated', `"${comm.name}" is in use by existing profiles, so it was deactivated.`);
+            } else {
+              Alert.alert('Deleted', `"${comm.name}" was removed.`);
+            }
+            await fetchMasterData();
+          },
+        },
+      ],
+    );
   };
 
   const handleCreateBureau = async () => {
@@ -979,62 +1291,28 @@ export default function MasterDashboard() {
 
       {/* Tabs */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabContainer} contentContainerStyle={styles.tabScrollContent}>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'pending_bureaus' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('pending_bureaus')}
-        >
-          <Text style={[styles.tabButtonText, activeTab === 'pending_bureaus' && styles.tabButtonTextActive]}>
-            Pending Bureaus ({bureaus.filter((b) => b.status === 'pending').length})
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'all_bureaus' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('all_bureaus')}
-        >
-          <Text style={[styles.tabButtonText, activeTab === 'all_bureaus' && styles.tabButtonTextActive]}>
-            All Bureaus
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'profiles' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('profiles')}
-        >
-          <Text style={[styles.tabButtonText, activeTab === 'profiles' && styles.tabButtonTextActive]}>
-            All Members
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'communities' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('communities')}
-        >
-          <Text style={[styles.tabButtonText, activeTab === 'communities' && styles.tabButtonTextActive]}>
-            Communities
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'add_bureau' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('add_bureau')}
-        >
-          <Text style={[styles.tabButtonText, activeTab === 'add_bureau' && styles.tabButtonTextActive]}>
-            Add Bureau
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'add_member' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('add_member')}
-        >
-          <Text style={[styles.tabButtonText, activeTab === 'add_member' && styles.tabButtonTextActive]}>
-            Add Member
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'support_tickets' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('support_tickets')}
-        >
-          <Text style={[styles.tabButtonText, activeTab === 'support_tickets' && styles.tabButtonTextActive]}>
-            Support ({supportTickets.filter((t) => t.status === 'pending').length})
-          </Text>
-        </TouchableOpacity>
+        {([
+          { key: 'pending_bureaus' as MasterTab, label: `Pending Bureaus (${bureaus.filter((b) => b.status === 'pending').length})` },
+          { key: 'all_bureaus' as MasterTab, label: `All Bureaus (${bureaus.length})` },
+          { key: 'auto_approve' as MasterTab, label: `Auto-Approve (${bureaus.filter((b) => b.auto_approve_profiles).length})` },
+          { key: 'profiles' as MasterTab, label: `All Members (${profiles.length})` },
+          { key: 'communities' as MasterTab, label: 'Communities' },
+          { key: 'requested_communities' as MasterTab, label: `Requests (${communityRequests.filter((r) => r.status === 'pending').length})` },
+          { key: 'biodata_downloads' as MasterTab, label: `Biodata (${biodataSubmissions.length})` },
+          { key: 'add_bureau' as MasterTab, label: '+ Add Bureau' },
+          { key: 'add_member' as MasterTab, label: '+ Add Member' },
+          { key: 'support_tickets' as MasterTab, label: `Support (${supportTickets.filter((t) => t.status === 'pending').length})` },
+        ]).map((tab) => (
+          <TouchableOpacity
+            key={tab.key}
+            style={[styles.tabButton, activeTab === tab.key && styles.tabButtonActive]}
+            onPress={() => changeActiveTab(tab.key)}
+          >
+            <Text style={[styles.tabButtonText, activeTab === tab.key && styles.tabButtonTextActive]}>
+              {tab.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
       </ScrollView>
 
       {loading ? (
@@ -1192,8 +1470,41 @@ export default function MasterDashboard() {
             <Text style={[styles.label, { marginTop: 20 }]}>Full Name *</Text>
             <TextInput style={styles.input} value={newMemName} onChangeText={setNewMemName} placeholder="Enter full name" placeholderTextColor="#999" />
 
-            <Text style={styles.label}>Date of Birth * (YYYY-MM-DD)</Text>
-            <TextInput style={styles.input} value={newMemDob} onChangeText={setNewMemDob} placeholder="e.g. 1996-05-15" placeholderTextColor="#999" keyboardType="numeric" />
+            <Text style={styles.label}>Date of Birth *</Text>
+            <TouchableOpacity
+              style={[styles.input, { justifyContent: 'center' }]}
+              onPress={() => setShowNewMemDobPicker(true)}
+            >
+              <Text style={{ fontSize: 15, color: newMemDob ? '#2C1B1F' : '#999' }}>
+                {newMemDob || 'Tap to select Date of Birth'}
+              </Text>
+            </TouchableOpacity>
+            {showNewMemDobPicker && (
+              <DateTimePicker
+                value={newMemDobDate}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                maximumDate={new Date()}
+                onChange={(_, selectedDate) => {
+                  setShowNewMemDobPicker(Platform.OS === 'ios');
+                  if (selectedDate) {
+                    setNewMemDobDate(selectedDate);
+                    const y = selectedDate.getFullYear();
+                    const m = String(selectedDate.getMonth() + 1).padStart(2, '0');
+                    const d = String(selectedDate.getDate()).padStart(2, '0');
+                    setNewMemDob(`${y}-${m}-${d}`);
+                  }
+                }}
+              />
+            )}
+            {Platform.OS === 'ios' && showNewMemDobPicker && (
+              <TouchableOpacity
+                onPress={() => setShowNewMemDobPicker(false)}
+                style={{ alignSelf: 'flex-end', marginBottom: 8, paddingHorizontal: 16, paddingVertical: 6, backgroundColor: '#8B1E3F', borderRadius: 8 }}
+              >
+                <Text style={{ color: '#fff', fontWeight: '700' }}>Done</Text>
+              </TouchableOpacity>
+            )}
 
             <Text style={styles.label}>Gender *</Text>
             <View style={styles.genderContainer}>
@@ -1210,11 +1521,19 @@ export default function MasterDashboard() {
               ))}
             </View>
 
-            <Text style={styles.label}>Current City Location *</Text>
-            <TextInput style={styles.input} value={newMemCurrent} onChangeText={setNewMemCurrent} placeholder="e.g. Sydney, Australia" placeholderTextColor="#999" />
+            <CityAutocompleteInput
+              label="Current City Location *"
+              placeholder="Search city e.g. Hyderabad, Bengaluru..."
+              value={newMemCurrent}
+              onChangeText={setNewMemCurrent}
+            />
 
-            <Text style={styles.label}>Native Location</Text>
-            <TextInput style={styles.input} value={newMemNative} onChangeText={setNewMemNative} placeholder="Hometown" placeholderTextColor="#999" />
+            <CityAutocompleteInput
+              label="Native Location"
+              placeholder="Search hometown..."
+              value={newMemNative}
+              onChangeText={setNewMemNative}
+            />
 
             <Text style={styles.label}>Occupation</Text>
             <TextInput style={styles.input} value={newMemOcc} onChangeText={setNewMemOcc} placeholder="e.g. Engineer" placeholderTextColor="#999" />
@@ -1333,25 +1652,269 @@ export default function MasterDashboard() {
             <Text style={styles.cardTitle}>Community Castes</Text>
             {communities.map((item) => (
               <View key={item.id} style={styles.commListItem}>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={styles.commNameText}>{item.name}</Text>
-                  <Text style={styles.commSlugText}>Slug: {item.slug}</Text>
+                  <Text style={styles.commSlugText}>
+                    Slug: {item.slug} · Order: {item.sort_order ?? 0}
+                  </Text>
                 </View>
-                <TouchableOpacity
-                  style={[styles.toggleBtn, item.is_active ? styles.toggleBtnActive : styles.toggleBtnInactive]}
-                  onPress={() => handleToggleCommunity(item)}
-                >
-                  <Text style={styles.toggleBtnText}>{item.is_active ? 'Active' : 'Disabled'}</Text>
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                  <TouchableOpacity
+                    style={[styles.toggleBtn, { backgroundColor: '#F3F5FE', borderWidth: 1, borderColor: '#D0D8F7' }]}
+                    onPress={() => handleOpenEditCommunity(item)}
+                  >
+                    <Text style={[styles.toggleBtnText, { color: '#3B4BBB' }]}>Edit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.toggleBtn, item.is_active ? styles.toggleBtnActive : styles.toggleBtnInactive]}
+                    onPress={() => handleToggleCommunity(item)}
+                  >
+                    <Text style={styles.toggleBtnText}>{item.is_active ? 'Active' : 'Off'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.toggleBtn, { backgroundColor: '#FDECEA', borderWidth: 1, borderColor: '#F5C6C6' }]}
+                    onPress={() => handleDeleteCommunity(item)}
+                  >
+                    <Text style={[styles.toggleBtnText, { color: '#B23B3B' }]}>Del</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             ))}
           </View>
         </ScrollView>
+      ) : activeTab === 'auto_approve' ? (
+        <FlatList
+          data={bureaus.filter((b) =>
+            !autoApproveSearch.trim() ||
+            [b.name, b.location, b.contact_email].filter(Boolean).join(' ').toLowerCase().includes(autoApproveSearch.trim().toLowerCase()),
+          )}
+          keyExtractor={(item) => item.id}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchMasterData} colors={['#8B1E3F']} />}
+          contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}
+          ListHeaderComponent={
+            <View style={{ marginBottom: 12 }}>
+              <View style={{ backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#EFEAE2', marginBottom: 10 }}>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: '#2C1B1F' }}>
+                  Auto-Approve Settings
+                </Text>
+                <Text style={{ fontSize: 12, color: '#706064', marginTop: 2 }}>
+                  {bureaus.filter((b) => b.auto_approve_profiles).length} of {bureaus.length} bureaus have automatic profile approval enabled.
+                </Text>
+              </View>
+              <TextInput
+                style={{ height: 42, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5DCD0', borderRadius: 10, paddingHorizontal: 12, fontSize: 13, color: '#2C1B1F' }}
+                placeholder="Search bureaus..."
+                placeholderTextColor="#999"
+                value={autoApproveSearch}
+                onChangeText={setAutoApproveSearch}
+              />
+            </View>
+          }
+          renderItem={({ item }) => (
+            <View style={styles.listItem}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.nameText}>{item.name}</Text>
+                  <Text style={styles.subText}>
+                    {item.status.toUpperCase()} {item.location ? `· 📍 ${item.location}` : ''}
+                  </Text>
+                  <Text style={styles.subText}>
+                    👥 {profiles.filter((p) => p.bureau_id === item.id).length} profiles
+                  </Text>
+                </View>
+                <View style={{ alignItems: 'center' }}>
+                  <Switch
+                    value={!!item.auto_approve_profiles}
+                    onValueChange={(val) => handleToggleBureauAutoApprove(item.id, val)}
+                    disabled={togglingBureauId === item.id}
+                    trackColor={{ false: '#DFD6CE', true: '#86EFAC' }}
+                    thumbColor={item.auto_approve_profiles ? '#15803D' : '#F4F3F4'}
+                  />
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: item.auto_approve_profiles ? '#15803D' : '#998E90' }}>
+                    {item.auto_approve_profiles ? 'AUTO ON' : 'MANUAL'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
+        />
+      ) : activeTab === 'requested_communities' ? (
+        <FlatList
+          data={communityRequests}
+          keyExtractor={(item) => item.id}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchMasterData} colors={['#8B1E3F']} />}
+          contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Text style={styles.emptyText}>No community requests found.</Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <View style={styles.listItem}>
+              <View style={styles.row}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.nameText}>{item.community_name}</Text>
+                  {!!item.contact_email && <Text style={styles.subText}>✉️ {item.contact_email}</Text>}
+                  {!!item.contact_phone && <Text style={styles.subText}>📞 {item.contact_phone}</Text>}
+                  {!!item.notes && <Text style={[styles.subText, { marginTop: 4 }]}>{item.notes}</Text>}
+                  <Text style={[styles.subText, { fontSize: 10, marginTop: 4 }]}>
+                    Requested: {new Date(item.created_at).toLocaleString()}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.statusBadge,
+                    item.status === 'approved' && styles.statusApproved,
+                    item.status === 'rejected' && styles.statusRejected,
+                  ]}
+                >
+                  <Text style={styles.statusText}>{item.status.toUpperCase()}</Text>
+                </View>
+              </View>
+              {item.status === 'pending' && (
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F5F0EA' }}>
+                  <TouchableOpacity
+                    style={{ flex: 1, height: 38, backgroundColor: '#2E7D32', borderRadius: 10, alignItems: 'center', justifyContent: 'center' }}
+                    onPress={() => handleApproveCommRequest(item)}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '700' }}>✓ Approve & Add</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{ flex: 1, height: 38, backgroundColor: '#FDECEA', borderWidth: 1, borderColor: '#F5C6C6', borderRadius: 10, alignItems: 'center', justifyContent: 'center' }}
+                    onPress={() => handleRejectCommRequest(item)}
+                  >
+                    <Text style={{ color: '#B23B3B', fontSize: 13, fontWeight: '700' }}>✕ Reject</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          )}
+        />
+      ) : activeTab === 'biodata_downloads' ? (
+        <FlatList
+          data={biodataSubmissions.filter((b) =>
+            !biodataSearch.trim() ||
+            [b.full_name, b.phone, b.caste, b.working_city, b.native_place, b.email]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase()
+              .includes(biodataSearch.trim().toLowerCase()),
+          )}
+          keyExtractor={(item) => item.id}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchMasterData} colors={['#8B1E3F']} />}
+          contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}
+          ListHeaderComponent={
+            <View style={{ marginBottom: 12 }}>
+              <TextInput
+                style={{ height: 42, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5DCD0', borderRadius: 10, paddingHorizontal: 12, fontSize: 13, color: '#2C1B1F' }}
+                placeholder="Search biodata downloads by name, phone, caste, city..."
+                placeholderTextColor="#999"
+                value={biodataSearch}
+                onChangeText={setBiodataSearch}
+              />
+            </View>
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Text style={styles.emptyText}>No biodata downloads recorded yet.</Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              style={styles.listItem}
+              onPress={() => setSelectedBiodata(item)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.row}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.nameText}>{item.full_name}</Text>
+                  <Text style={styles.subText}>
+                    {[item.gender, item.caste, item.working_city || item.native_place].filter(Boolean).join(' · ') || 'No details'}
+                  </Text>
+                  {!!item.phone && <Text style={styles.subText}>📞 {item.phone}</Text>}
+                  <Text style={[styles.subText, { fontSize: 10, marginTop: 4 }]}>
+                    Template: {item.template_id} · {new Date(item.created_at).toLocaleString()}
+                  </Text>
+                </View>
+                <View style={styles.rightInfo}>
+                  <View style={[styles.statusBadge, { backgroundColor: '#FDF2F5' }]}>
+                    <Text style={[styles.statusText, { color: '#8B1E3F' }]}>
+                      {item.download_count ?? 1} DL
+                    </Text>
+                  </View>
+                  <Text style={styles.viewLink}>View →</Text>
+                </View>
+              </View>
+            </TouchableOpacity>
+          )}
+        />
       ) : activeTab === 'profiles' ? (
         <FlatList
-          data={profiles}
+          data={profiles.filter((item) => {
+            if (profileStatusFilter !== 'all' && item.status !== profileStatusFilter) return false;
+            if (profileGenderFilter !== 'all' && item.gender !== profileGenderFilter) return false;
+            if (profileSearch.trim()) {
+              const q = profileSearch.trim().toLowerCase();
+              const hay = [item.full_name, item.email, item.phone, item.community, item.current_place, item.occupation]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return true;
+          })}
           keyExtractor={(item) => item.id}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchMasterData} colors={['#8B1E3F']} />}
           contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}
+          ListHeaderComponent={
+            <View style={{ marginBottom: 12 }}>
+              <TextInput
+                style={{ height: 42, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5DCD0', borderRadius: 10, paddingHorizontal: 12, fontSize: 13, color: '#2C1B1F', marginBottom: 8 }}
+                placeholder="Search members by name, email, phone, community, city..."
+                placeholderTextColor="#999"
+                value={profileSearch}
+                onChangeText={setProfileSearch}
+              />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                {(['all', 'pending', 'approved', 'rejected'] as const).map((st) => (
+                  <TouchableOpacity
+                    key={st}
+                    onPress={() => setProfileStatusFilter(st)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      borderColor: profileStatusFilter === st ? '#8B1E3F' : '#E0D5C8',
+                      backgroundColor: profileStatusFilter === st ? '#8B1E3F' : '#FFFFFF',
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '600', color: profileStatusFilter === st ? '#FFFFFF' : '#5E4F52' }}>
+                      {st.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+                {(['all', 'male', 'female'] as const).map((g) => (
+                  <TouchableOpacity
+                    key={g}
+                    onPress={() => setProfileGenderFilter(g)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      borderColor: profileGenderFilter === g ? '#3B4BBB' : '#E0D5C8',
+                      backgroundColor: profileGenderFilter === g ? '#3B4BBB' : '#FFFFFF',
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '600', color: profileGenderFilter === g ? '#FFFFFF' : '#5E4F52' }}>
+                      {g === 'all' ? 'ALL GENDERS' : g === 'male' ? 'GROOM' : 'BRIDE'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyText}>No registered members found.</Text>
@@ -1406,6 +1969,7 @@ export default function MasterDashboard() {
         <FlatList
           data={supportTickets}
           keyExtractor={(item) => item.id}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchMasterData} colors={['#8B1E3F']} />}
           contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
@@ -1448,9 +2012,55 @@ export default function MasterDashboard() {
         />
       ) : (
         <FlatList
-          data={bureaus.filter((b) => b.status === (activeTab === 'pending_bureaus' ? 'pending' : b.status))}
+          data={bureaus.filter((b) => {
+            if (activeTab === 'pending_bureaus' && b.status !== 'pending') return false;
+            if (activeTab === 'all_bureaus' && bureauStatusFilter !== 'all' && b.status !== bureauStatusFilter) return false;
+            if (activeTab === 'all_bureaus' && bureauSearch.trim()) {
+              const q = bureauSearch.trim().toLowerCase();
+              const hay = [b.name, b.contact_email, b.contact_phone, b.location]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return true;
+          })}
           keyExtractor={(item) => item.id}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchMasterData} colors={['#8B1E3F']} />}
           contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}
+          ListHeaderComponent={
+            activeTab === 'all_bureaus' ? (
+              <View style={{ marginBottom: 12 }}>
+                <TextInput
+                  style={{ height: 42, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5DCD0', borderRadius: 10, paddingHorizontal: 12, fontSize: 13, color: '#2C1B1F', marginBottom: 8 }}
+                  placeholder="Search bureaus by name, email, phone, location..."
+                  placeholderTextColor="#999"
+                  value={bureauSearch}
+                  onChangeText={setBureauSearch}
+                />
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {(['all', 'approved', 'pending', 'rejected'] as const).map((st) => (
+                    <TouchableOpacity
+                      key={st}
+                      onPress={() => setBureauStatusFilter(st)}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: bureauStatusFilter === st ? '#8B1E3F' : '#E0D5C8',
+                        backgroundColor: bureauStatusFilter === st ? '#8B1E3F' : '#FFFFFF',
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: bureauStatusFilter === st ? '#FFFFFF' : '#5E4F52' }}>
+                        {st.toUpperCase()}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            ) : null
+          }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyText}>No marriage bureaus found in this category.</Text>
@@ -1596,6 +2206,78 @@ export default function MasterDashboard() {
                         <Text style={styles.credentialText}>Password: {selectedBureau.admin_password}</Text>
                       </View>
                     )}
+
+                    {/* Auto-Approve Toggle */}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#FAF5EE', borderRadius: 12, padding: 12, marginTop: 14, borderWidth: 1, borderColor: '#EFEAE2' }}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: '#2C1B1F' }}>Auto-Approve Profiles</Text>
+                        <Text style={{ fontSize: 11, color: '#706064' }}>
+                          {selectedBureau.auto_approve_profiles ? 'ENABLED for this bureau' : 'MANUAL review required'}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={!!selectedBureau.auto_approve_profiles}
+                        onValueChange={(val) => handleToggleBureauAutoApprove(selectedBureau.id, val)}
+                        disabled={togglingBureauId === selectedBureau.id}
+                        trackColor={{ false: '#DFD6CE', true: '#86EFAC' }}
+                        thumbColor={selectedBureau.auto_approve_profiles ? '#15803D' : '#F4F3F4'}
+                      />
+                    </View>
+
+                    {/* Bureau Detail Drill-Down: Stats & Members */}
+                    {(() => {
+                      const bureauMembers = profiles.filter((p) => p.bureau_id === selectedBureau.id);
+                      const pendingCount = bureauMembers.filter((p) => p.status === 'pending').length;
+                      const approvedCount = bureauMembers.filter((p) => p.status === 'approved').length;
+                      const rejectedCount = bureauMembers.filter((p) => p.status === 'rejected').length;
+                      return (
+                        <View style={{ marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#EFEAE2' }}>
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#8B1E3F', marginBottom: 8 }}>
+                            BUREAU MEMBERS ({bureauMembers.length})
+                          </Text>
+                          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                            <View style={{ flex: 1, backgroundColor: '#FFF8E1', padding: 8, borderRadius: 8, alignItems: 'center' }}>
+                              <Text style={{ fontSize: 15, fontWeight: '700', color: '#A07020' }}>{pendingCount}</Text>
+                              <Text style={{ fontSize: 10, color: '#A07020', fontWeight: '600' }}>Pending</Text>
+                            </View>
+                            <View style={{ flex: 1, backgroundColor: '#E8F5E9', padding: 8, borderRadius: 8, alignItems: 'center' }}>
+                              <Text style={{ fontSize: 15, fontWeight: '700', color: '#2E7D32' }}>{approvedCount}</Text>
+                              <Text style={{ fontSize: 10, color: '#2E7D32', fontWeight: '600' }}>Approved</Text>
+                            </View>
+                            <View style={{ flex: 1, backgroundColor: '#FDECEA', padding: 8, borderRadius: 8, alignItems: 'center' }}>
+                              <Text style={{ fontSize: 15, fontWeight: '700', color: '#B23B3B' }}>{rejectedCount}</Text>
+                              <Text style={{ fontSize: 10, color: '#B23B3B', fontWeight: '600' }}>Rejected</Text>
+                            </View>
+                          </View>
+                          {bureauMembers.length === 0 ? (
+                            <Text style={{ fontSize: 12, color: '#998E90' }}>No member profiles registered under this bureau yet.</Text>
+                          ) : (
+                            bureauMembers.slice(0, 25).map((m) => (
+                              <TouchableOpacity
+                                key={m.id}
+                                onPress={() => {
+                                  setSelectedBureau(null);
+                                  handleSelectProfile(m);
+                                }}
+                                style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#F5F0EA' }}
+                              >
+                                <View style={{ flex: 1 }}>
+                                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#2C1B1F' }}>
+                                    {m.full_name} ({m.gender === 'male' ? 'Groom' : 'Bride'})
+                                  </Text>
+                                  <Text style={{ fontSize: 11, color: '#706064' }}>
+                                    {m.community || 'Community'} · {m.current_place || 'City'}
+                                  </Text>
+                                </View>
+                                <Text style={{ fontSize: 10, fontWeight: '700', color: m.status === 'approved' ? '#2E7D32' : m.status === 'rejected' ? '#B23B3B' : '#A07020' }}>
+                                  {m.status.toUpperCase()} →
+                                </Text>
+                              </TouchableOpacity>
+                            ))
+                          )}
+                        </View>
+                      );
+                    })()}
                   </View>
                 )}
               </ScrollView>
@@ -1864,6 +2546,35 @@ export default function MasterDashboard() {
                         <Text style={styles.photosLoadingText}>No photos uploaded</Text>
                       </View>
                     )}
+
+                    {/* Admin Photo Management Controls */}
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+                      <TouchableOpacity
+                        style={{ backgroundColor: '#8B1E3F', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                        onPress={handleAdminAddPhoto}
+                        disabled={uploadingAdminPhoto || profileImages.length >= 5}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                          {uploadingAdminPhoto ? 'Uploading...' : `+ Add Photo (${profileImages.length}/5)`}
+                        </Text>
+                      </TouchableOpacity>
+                      {profileImages[currentImageIndex] && !profileImages[currentImageIndex].is_cover && profileImages[currentImageIndex].id && (
+                        <TouchableOpacity
+                          style={{ backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#F59E0B', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                          onPress={() => handleAdminSetCover(profileImages[currentImageIndex])}
+                        >
+                          <Text style={{ color: '#92400E', fontSize: 12, fontWeight: '700' }}>⭐ Set Cover</Text>
+                        </TouchableOpacity>
+                      )}
+                      {profileImages[currentImageIndex] && (
+                        <TouchableOpacity
+                          style={{ backgroundColor: '#FDECEA', borderWidth: 1, borderColor: '#F5C6C6', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                          onPress={() => handleAdminDeletePhoto(profileImages[currentImageIndex])}
+                        >
+                          <Text style={{ color: '#B23B3B', fontSize: 12, fontWeight: '700' }}>🗑 Delete Photo</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
 
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Full Name</Text>
@@ -2214,6 +2925,93 @@ export default function MasterDashboard() {
                     )}
                   </View>
                 </View>
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {/* Community Edit Modal */}
+      {editingCommunity && (
+        <Modal
+          animationType="fade"
+          transparent={true}
+          visible={!!editingCommunity}
+          onRequestClose={() => setEditingCommunity(null)}
+        >
+          <View style={styles.alertOverlay}>
+            <View style={styles.alertCard}>
+              <Text style={styles.alertTitle}>Edit Community</Text>
+              <Text style={styles.label}>Community Name</Text>
+              <TextInput
+                style={styles.input}
+                value={editCommName}
+                onChangeText={setEditCommName}
+                placeholder="Community name"
+                placeholderTextColor="#999"
+              />
+              <Text style={styles.label}>Sort Order</Text>
+              <TextInput
+                style={styles.input}
+                value={editCommSortOrder}
+                onChangeText={setEditCommSortOrder}
+                keyboardType="numeric"
+              />
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                <Text style={{ fontSize: 14, fontWeight: '600', color: '#2C1B1F' }}>Active</Text>
+                <Switch
+                  value={editCommActive}
+                  onValueChange={setEditCommActive}
+                  trackColor={{ false: '#DFD6CE', true: '#86EFAC' }}
+                  thumbColor={editCommActive ? '#15803D' : '#F4F3F4'}
+                />
+              </View>
+              <View style={styles.alertButtons}>
+                <TouchableOpacity style={styles.alertCancel} onPress={() => setEditingCommunity(null)}>
+                  <Text style={styles.alertCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.alertConfirm} onPress={handleSaveCommunityEdit} disabled={savingCommunity}>
+                  <Text style={styles.alertConfirmText}>{savingCommunity ? 'Saving...' : 'Save'}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {/* Biodata Download Detail Modal */}
+      {selectedBiodata && (
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={!!selectedBiodata}
+          onRequestClose={() => setSelectedBiodata(null)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Biodata Submission</Text>
+                <TouchableOpacity onPress={() => setSelectedBiodata(null)}>
+                  <Text style={styles.closeBtn}>✕</Text>
+                </TouchableOpacity>
+              </View>
+              <ScrollView style={styles.modalScroll} contentContainerStyle={{ paddingBottom: 30 }}>
+                <View style={styles.detailRow}><Text style={styles.detailLabel}>Full Name</Text><Text style={styles.detailValue}>{selectedBiodata.full_name}</Text></View>
+                {!!selectedBiodata.gender && <View style={styles.detailRow}><Text style={styles.detailLabel}>Gender</Text><Text style={styles.detailValue}>{selectedBiodata.gender}</Text></View>}
+                {!!selectedBiodata.dob && <View style={styles.detailRow}><Text style={styles.detailLabel}>DOB</Text><Text style={styles.detailValue}>{selectedBiodata.dob}</Text></View>}
+                {!!selectedBiodata.caste && <View style={styles.detailRow}><Text style={styles.detailLabel}>Caste / Community</Text><Text style={styles.detailValue}>{selectedBiodata.caste}</Text></View>}
+                {!!selectedBiodata.phone && <View style={styles.detailRow}><Text style={styles.detailLabel}>Phone</Text><Text style={styles.detailValue}>{selectedBiodata.phone}</Text></View>}
+                {!!selectedBiodata.email && <View style={styles.detailRow}><Text style={styles.detailLabel}>Email</Text><Text style={styles.detailValue}>{selectedBiodata.email}</Text></View>}
+                {!!selectedBiodata.working_city && <View style={styles.detailRow}><Text style={styles.detailLabel}>Working City</Text><Text style={styles.detailValue}>{selectedBiodata.working_city}</Text></View>}
+                {!!selectedBiodata.native_place && <View style={styles.detailRow}><Text style={styles.detailLabel}>Native Place</Text><Text style={styles.detailValue}>{selectedBiodata.native_place}</Text></View>}
+                {!!selectedBiodata.qualification && <View style={styles.detailRow}><Text style={styles.detailLabel}>Qualification</Text><Text style={styles.detailValue}>{selectedBiodata.qualification}</Text></View>}
+                {!!selectedBiodata.occupation && <View style={styles.detailRow}><Text style={styles.detailLabel}>Occupation</Text><Text style={styles.detailValue}>{selectedBiodata.occupation}</Text></View>}
+                {!!selectedBiodata.annual_income && <View style={styles.detailRow}><Text style={styles.detailLabel}>Annual Income</Text><Text style={styles.detailValue}>{selectedBiodata.annual_income}</Text></View>}
+                {!!selectedBiodata.father_name && <View style={styles.detailRow}><Text style={styles.detailLabel}>Father</Text><Text style={styles.detailValue}>{selectedBiodata.father_name}</Text></View>}
+                {!!selectedBiodata.mother_name && <View style={styles.detailRow}><Text style={styles.detailLabel}>Mother</Text><Text style={styles.detailValue}>{selectedBiodata.mother_name}</Text></View>}
+                <View style={styles.detailRow}><Text style={styles.detailLabel}>Template</Text><Text style={styles.detailValue}>{selectedBiodata.template_id}</Text></View>
+                <View style={styles.detailRow}><Text style={styles.detailLabel}>Downloads</Text><Text style={styles.detailValue}>{selectedBiodata.download_count ?? 1}</Text></View>
+                <View style={styles.detailRow}><Text style={styles.detailLabel}>Created</Text><Text style={styles.detailValue}>{new Date(selectedBiodata.created_at).toLocaleString()}</Text></View>
               </ScrollView>
             </View>
           </View>

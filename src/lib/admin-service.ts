@@ -102,3 +102,93 @@ export function deleteBureauViaEdge(bureauId: string) {
     bureauId,
   });
 }
+
+export function updateBureauSettingsViaEdge(
+  bureauId: string,
+  fields: {
+    location?: string | null;
+    about_us?: string | null;
+    contact_phone?: string | null;
+    logo_url?: string | null;
+    serves_all_communities?: boolean;
+    auto_approve_profiles?: boolean;
+  },
+) {
+  return invokeAdminAction({
+    action: 'update_bureau_settings',
+    bureauId,
+    fields,
+  });
+}
+
+export function updateBureauAutoApproveViaEdge(
+  bureauId: string,
+  autoApproveProfiles: boolean,
+) {
+  return invokeAdminAction<{ success: true; autoApproveProfiles: boolean }>({
+    action: 'update_bureau_auto_approve',
+    bureauId,
+    autoApproveProfiles,
+  });
+}
+
+export function addAdminProfileImageViaEdge(profileId: string, storagePath: string) {
+  return invokeAdminAction<{
+    success: true;
+    image: { id: string; storage_path: string; is_cover: boolean; sort_order: number };
+  }>({
+    action: 'add_admin_profile_image',
+    profileId,
+    storagePath,
+  });
+}
+
+export function deleteAdminProfileImageViaEdge(params: {
+  imageId?: string;
+  profileId?: string;
+  storagePath?: string;
+}) {
+  return invokeAdminAction({
+    action: 'delete_admin_profile_image',
+    ...params,
+  });
+}
+
+export function setAdminCoverImageViaEdge(imageId: string) {
+  return invokeAdminAction({
+    action: 'set_admin_cover_image',
+    imageId,
+  });
+}
+
+export function updateCommunityViaEdge(
+  communityId: string,
+  fields: { name?: string; sortOrder?: number; isActive?: boolean },
+) {
+  return invokeAdminAction({
+    action: 'update_community',
+    communityId,
+    ...fields,
+  });
+}
+
+export function deleteCommunityViaEdge(communityId: string) {
+  return invokeAdminAction<{ success: true; deactivatedOnly?: boolean }>({
+    action: 'delete_community',
+    communityId,
+  });
+}
+
+export function approveCommunityRequestViaEdge(requestId: string) {
+  return invokeAdminAction({
+    action: 'approve_community_request',
+    requestId,
+  });
+}
+
+export function rejectCommunityRequestViaEdge(requestId: string) {
+  return invokeAdminAction({
+    action: 'reject_community_request',
+    requestId,
+  });
+}

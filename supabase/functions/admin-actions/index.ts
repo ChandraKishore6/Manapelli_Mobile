@@ -858,6 +858,380 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ success: true });
       }
 
+      case "update_bureau_settings": {
+        const bureauId = String(body?.bureauId ?? "").trim();
+        if (!bureauId) {
+          return jsonResponse({ success: false, error: "Missing bureauId" }, 400);
+        }
+        if (!canModerateBureau(roles, bureauId)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+
+        const fields = (body?.fields ?? {}) as Record<string, unknown>;
+        const allowedKeys = new Set([
+          "location",
+          "about_us",
+          "contact_phone",
+          "logo_url",
+          "serves_all_communities",
+          "auto_approve_profiles",
+        ]);
+        const updatePayload: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(fields)) {
+          if (allowedKeys.has(k)) {
+            updatePayload[k] = v;
+          }
+        }
+        if (Object.keys(updatePayload).length === 0) {
+          return jsonResponse({ success: true });
+        }
+        updatePayload.updated_at = new Date().toISOString();
+
+        const { error: uErr } = await supabaseAdmin
+          .from("bureaus")
+          .update(updatePayload)
+          .eq("id", bureauId);
+        if (uErr) return jsonResponse({ success: false, error: uErr.message });
+
+        if (updatePayload.serves_all_communities === true) {
+          const { data: allActiveComms } = await supabaseAdmin
+            .from("communities")
+            .select("id")
+            .eq("is_active", true);
+          if (allActiveComms?.length) {
+            const rows = allActiveComms.map((c) => ({
+              bureau_id: bureauId,
+              community_id: c.id,
+            }));
+            await supabaseAdmin
+              .from("bureau_communities")
+              .upsert(rows, { onConflict: "bureau_id,community_id" });
+          }
+        }
+
+        return jsonResponse({ success: true });
+      }
+
+      case "update_bureau_auto_approve": {
+        const bureauId = String(body?.bureauId ?? "").trim();
+        const autoApproveProfiles = Boolean(body?.autoApproveProfiles);
+        if (!bureauId) {
+          return jsonResponse({ success: false, error: "Missing bureauId" }, 400);
+        }
+        if (!canModerateBureau(roles, bureauId)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+
+        const { error: uErr } = await supabaseAdmin
+          .from("bureaus")
+          .update({
+            auto_approve_profiles: autoApproveProfiles,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", bureauId);
+        if (uErr) return jsonResponse({ success: false, error: uErr.message });
+        return jsonResponse({ success: true, autoApproveProfiles });
+      }
+
+      case "add_admin_profile_image": {
+        const profileId = String(body?.profileId ?? "").trim();
+        const storagePath = String(body?.storagePath ?? "").trim();
+        if (!profileId || !storagePath) {
+          return jsonResponse({ success: false, error: "Missing profileId or storagePath" }, 400);
+        }
+
+        const { data: profile } = await supabaseAdmin
+          .from("profiles")
+          .select("id, bureau_id, cover_image_path")
+          .eq("id", profileId)
+          .maybeSingle();
+        if (!profile) {
+          return jsonResponse({ success: false, error: "Profile not found" }, 404);
+        }
+        if (!canModerateBureau(roles, profile.bureau_id)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+
+        const { count } = await supabaseAdmin
+          .from("profile_images")
+          .select("id", { count: "exact", head: true })
+          .eq("profile_id", profileId);
+        if ((count ?? 0) >= 5) {
+          await supabaseAdmin.storage.from("profile-images").remove([storagePath]).catch(() => {});
+          return jsonResponse({ success: false, error: "Maximum of 5 photos per profile." }, 400);
+        }
+
+        const isFirst = (count ?? 0) === 0;
+        const { data: inserted, error: iErr } = await supabaseAdmin
+          .from("profile_images")
+          .insert({
+            profile_id: profile.id,
+            bureau_id: profile.bureau_id,
+            storage_path: storagePath,
+            sort_order: count ?? 0,
+            is_cover: isFirst,
+          })
+          .select("id, storage_path, is_cover, sort_order")
+          .single();
+
+        if (iErr) {
+          await supabaseAdmin.storage.from("profile-images").remove([storagePath]).catch(() => {});
+          return jsonResponse({ success: false, error: iErr.message });
+        }
+
+        if (isFirst || !profile.cover_image_path) {
+          await supabaseAdmin
+            .from("profiles")
+            .update({ cover_image_path: storagePath, updated_at: new Date().toISOString() })
+            .eq("id", profile.id);
+        }
+
+        return jsonResponse({ success: true, image: inserted });
+      }
+
+      case "delete_admin_profile_image": {
+        const imageId = String(body?.imageId ?? "").trim();
+        const profileId = String(body?.profileId ?? "").trim();
+        const storagePath = String(body?.storagePath ?? "").trim();
+
+        let imgRow: { id: string; profile_id: string; bureau_id: string; storage_path: string; is_cover: boolean } | null = null;
+        if (imageId) {
+          const { data } = await supabaseAdmin
+            .from("profile_images")
+            .select("id, profile_id, bureau_id, storage_path, is_cover")
+            .eq("id", imageId)
+            .maybeSingle();
+          imgRow = data;
+        } else if (profileId && storagePath) {
+          const { data } = await supabaseAdmin
+            .from("profile_images")
+            .select("id, profile_id, bureau_id, storage_path, is_cover")
+            .eq("profile_id", profileId)
+            .eq("storage_path", storagePath)
+            .maybeSingle();
+          imgRow = data;
+        }
+
+        if (!imgRow) {
+          return jsonResponse({ success: false, error: "Image not found" }, 404);
+        }
+        if (!canModerateBureau(roles, imgRow.bureau_id)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+
+        await supabaseAdmin.storage.from("profile-images").remove([imgRow.storage_path]).catch(() => {});
+        const { error: dErr } = await supabaseAdmin
+          .from("profile_images")
+          .delete()
+          .eq("id", imgRow.id);
+        if (dErr) return jsonResponse({ success: false, error: dErr.message });
+
+        if (imgRow.is_cover) {
+          const { data: nextImg } = await supabaseAdmin
+            .from("profile_images")
+            .select("id, storage_path")
+            .eq("profile_id", imgRow.profile_id)
+            .order("sort_order", { ascending: true })
+            .limit(1)
+            .maybeSingle();
+
+          if (nextImg) {
+            await supabaseAdmin
+              .from("profile_images")
+              .update({ is_cover: true })
+              .eq("id", nextImg.id);
+            await supabaseAdmin
+              .from("profiles")
+              .update({ cover_image_path: nextImg.storage_path, updated_at: new Date().toISOString() })
+              .eq("id", imgRow.profile_id);
+          } else {
+            await supabaseAdmin
+              .from("profiles")
+              .update({ cover_image_path: null, updated_at: new Date().toISOString() })
+              .eq("id", imgRow.profile_id);
+          }
+        }
+
+        return jsonResponse({ success: true });
+      }
+
+      case "set_admin_cover_image": {
+        const imageId = String(body?.imageId ?? "").trim();
+        if (!imageId) {
+          return jsonResponse({ success: false, error: "Missing imageId" }, 400);
+        }
+        const { data: imgRow } = await supabaseAdmin
+          .from("profile_images")
+          .select("id, profile_id, bureau_id, storage_path")
+          .eq("id", imageId)
+          .maybeSingle();
+        if (!imgRow) {
+          return jsonResponse({ success: false, error: "Image not found" }, 404);
+        }
+        if (!canModerateBureau(roles, imgRow.bureau_id)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+
+        await supabaseAdmin
+          .from("profile_images")
+          .update({ is_cover: false })
+          .eq("profile_id", imgRow.profile_id);
+        await supabaseAdmin
+          .from("profile_images")
+          .update({ is_cover: true })
+          .eq("id", imgRow.id);
+        await supabaseAdmin
+          .from("profiles")
+          .update({ cover_image_path: imgRow.storage_path, updated_at: new Date().toISOString() })
+          .eq("id", imgRow.profile_id);
+
+        return jsonResponse({ success: true });
+      }
+
+      case "update_community": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const communityId = String(body?.communityId ?? "").trim();
+        if (!communityId) {
+          return jsonResponse({ success: false, error: "Missing communityId" }, 400);
+        }
+        const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+        if (typeof body?.name === "string" && body.name.trim().length >= 2) {
+          const cleanName = body.name.trim();
+          updates.name = cleanName;
+          updates.slug = cleanName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "");
+        }
+        if (typeof body?.sortOrder === "number" && Number.isFinite(body.sortOrder)) {
+          updates.sort_order = Math.trunc(body.sortOrder);
+        }
+        if (typeof body?.isActive === "boolean") {
+          updates.is_active = body.isActive;
+        }
+
+        const { error: cErr } = await supabaseAdmin
+          .from("communities")
+          .update(updates)
+          .eq("id", communityId);
+        if (cErr) return jsonResponse({ success: false, error: cErr.message });
+
+        if (typeof updates.name === "string") {
+          await supabaseAdmin
+            .from("bureaus")
+            .update({ name: `${updates.name} ManaPelli Matrimony` })
+            .eq("community_id", communityId)
+            .eq("is_official", true);
+        }
+
+        return jsonResponse({ success: true });
+      }
+
+      case "delete_community": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const communityId = String(body?.communityId ?? "").trim();
+        if (!communityId) {
+          return jsonResponse({ success: false, error: "Missing communityId" }, 400);
+        }
+
+        const { data: officialBureaus } = await supabaseAdmin
+          .from("bureaus")
+          .select("id")
+          .eq("community_id", communityId)
+          .eq("is_official", true);
+
+        if (officialBureaus?.length) {
+          const officialIds = officialBureaus.map((b) => b.id);
+          await supabaseAdmin.from("bureau_communities").delete().in("bureau_id", officialIds);
+          await supabaseAdmin.from("bureaus").delete().in("id", officialIds);
+        }
+
+        await supabaseAdmin.from("bureau_communities").delete().eq("community_id", communityId);
+
+        const { error: dErr } = await supabaseAdmin
+          .from("communities")
+          .delete()
+          .eq("id", communityId);
+
+        if (dErr) {
+          // If profiles still reference this community, deactivate instead of failing
+          await supabaseAdmin
+            .from("communities")
+            .update({ is_active: false, updated_at: new Date().toISOString() })
+            .eq("id", communityId);
+          return jsonResponse({
+            success: true,
+            deactivatedOnly: true,
+          });
+        }
+
+        return jsonResponse({ success: true, deactivatedOnly: false });
+      }
+
+      case "approve_community_request": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const requestId = String(body?.requestId ?? "").trim();
+        if (!requestId) {
+          return jsonResponse({ success: false, error: "Missing requestId" }, 400);
+        }
+        const { data: reqRow } = await supabaseAdmin
+          .from("community_requests")
+          .select("id, community_name")
+          .eq("id", requestId)
+          .maybeSingle();
+        if (!reqRow) {
+          return jsonResponse({ success: false, error: "Request not found" }, 404);
+        }
+
+        const cleanName = reqRow.community_name.trim();
+        const slug = cleanName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "");
+
+        const { data: existing } = await supabaseAdmin
+          .from("communities")
+          .select("id")
+          .ilike("name", cleanName)
+          .maybeSingle();
+
+        if (!existing) {
+          const { error: insErr } = await supabaseAdmin
+            .from("communities")
+            .insert({ name: cleanName, slug, is_active: true });
+          if (insErr) return jsonResponse({ success: false, error: insErr.message });
+        }
+
+        await supabaseAdmin
+          .from("community_requests")
+          .update({ status: "approved" })
+          .eq("id", requestId);
+
+        return jsonResponse({ success: true });
+      }
+
+      case "reject_community_request": {
+        if (!isMasterAdmin(roles)) {
+          return jsonResponse({ success: false, error: "Forbidden" }, 403);
+        }
+        const requestId = String(body?.requestId ?? "").trim();
+        if (!requestId) {
+          return jsonResponse({ success: false, error: "Missing requestId" }, 400);
+        }
+        const { error: uErr } = await supabaseAdmin
+          .from("community_requests")
+          .update({ status: "rejected" })
+          .eq("id", requestId);
+        if (uErr) return jsonResponse({ success: false, error: uErr.message });
+        return jsonResponse({ success: true });
+      }
+
       default:
         return jsonResponse({ success: false, error: `Unknown action: ${action}` }, 400);
     }

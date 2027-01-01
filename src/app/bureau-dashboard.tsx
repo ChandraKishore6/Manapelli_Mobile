@@ -9,11 +9,13 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -21,11 +23,17 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import {
+  addAdminProfileImageViaEdge,
   adminUpdateProfileViaEdge,
   approveProfileViaEdge,
+  deleteAdminProfileImageViaEdge,
   deleteProfileViaEdge,
   rejectProfileViaEdge,
+  setAdminCoverImageViaEdge,
+  updateBureauAutoApproveViaEdge,
+  updateBureauSettingsViaEdge,
 } from '../lib/admin-service';
+import { AdminErrorBoundary } from '../components/AdminErrorBoundary';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
 import { ExtendedBiodataEditor, RichSiblingsEditor } from '../components/BiodataFormComponents';
 import { resolveBureauLogoUrl, uploadImageToBucket } from '../lib/image-upload';
@@ -93,6 +101,7 @@ interface Profile {
 }
 
 interface ProfileImage {
+  id?: string;
   storage_path: string;
   is_cover: boolean;
   sort_order: number;
@@ -171,6 +180,16 @@ const InlinePhotoStrip = ({ profileId }: { profileId: string }) => {
 };
 
 export default function BureauDashboard() {
+  return (
+    <AdminErrorBoundary title="Bureau Dashboard Error">
+      <BureauDashboardInner />
+    </AdminErrorBoundary>
+  );
+}
+
+const BUREAU_TAB_STORAGE_KEY = '@manapelli_bureau_tab';
+
+function BureauDashboardInner() {
   const insets = useSafeAreaInsets();
   const { role, signOut } = useAuth();
   const bureauId = role?.bureau_id;
@@ -178,6 +197,11 @@ export default function BureauDashboard() {
   const [loading, setLoading] = useState(true);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'add_member'>('pending');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [genderFilter, setGenderFilter] = useState<'all' | 'male' | 'female'>('all');
+  const [autoApproveProfiles, setAutoApproveProfiles] = useState(false);
+  const [togglingAutoApprove, setTogglingAutoApprove] = useState(false);
+  const [uploadingAdminPhoto, setUploadingAdminPhoto] = useState(false);
 
   // Profile Detail Modal
   const [selectedProfile, setSelectedProfile] = useState<Profile | null>(null);
@@ -271,10 +295,27 @@ export default function BureauDashboard() {
   const [bureauLocation, setBureauLocation] = useState('');
   const [bureauAbout, setBureauAbout] = useState('');
   const [bureauPhone, setBureauPhone] = useState('');
+  const [bureauLogoPath, setBureauLogoPath] = useState<string | null>(null);
   const [bureauLogoUrl, setBureauLogoUrl] = useState<string | null>(null);
   const [servesAllCommunities, setServesAllCommunities] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [updatingBureau, setUpdatingBureau] = useState(false);
+
+  // Restore last active tab on mount
+  useEffect(() => {
+    AsyncStorage.getItem(BUREAU_TAB_STORAGE_KEY)
+      .then((saved) => {
+        if (saved && ['pending', 'approved', 'rejected', 'add_member'].includes(saved)) {
+          setActiveTab(saved as any);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const changeActiveTab = (tab: 'pending' | 'approved' | 'rejected' | 'add_member') => {
+    setActiveTab(tab);
+    AsyncStorage.setItem(BUREAU_TAB_STORAGE_KEY, tab).catch(() => {});
+  };
 
   const fetchBureauData = async () => {
     if (!bureauId) return;
@@ -290,9 +331,11 @@ export default function BureauDashboard() {
         setBureauLocation(bureauData.location || '');
         setBureauAbout(bureauData.about_us || '');
         setBureauPhone(bureauData.contact_phone || '');
+        setBureauLogoPath(bureauData.logo_url || null);
         const resolvedLogo = await resolveBureauLogoUrl(bureauData.logo_url);
         setBureauLogoUrl(resolvedLogo);
         setServesAllCommunities(!!bureauData.serves_all_communities);
+        setAutoApproveProfiles(!!bureauData.auto_approve_profiles);
       }
 
       const { data: profilesData, error: profilesError } = await supabase
@@ -340,16 +383,13 @@ export default function BureauDashboard() {
     setProfileImages([]);
     setCurrentImageIndex(0);
     try {
-      const { data, error } = await supabase.rpc('get_profile_image_urls', {
-        p_profile_id: profileId,
-      });
+      const { data, error } = await supabase
+        .from('profile_images')
+        .select('id, storage_path, is_cover, sort_order')
+        .eq('profile_id', profileId)
+        .order('sort_order', { ascending: true });
 
-      if (error) {
-        console.error('Error fetching profile images:', error.message);
-        return;
-      }
-
-      if (!data || data.length === 0) return;
+      if (error || !data || data.length === 0) return;
 
       const paths = data.map((img: ProfileImage) => img.storage_path);
       const { data: signedData } = await supabase.storage
@@ -373,6 +413,97 @@ export default function BureauDashboard() {
       console.error(err);
     } finally {
       setLoadingImages(false);
+    }
+  };
+
+  const handleAdminAddPhoto = async () => {
+    if (!selectedProfile || !bureauId) return;
+    if (profileImages.length >= 5) {
+      Alert.alert('Limit Reached', 'Maximum 5 photos allowed per profile.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.8,
+    });
+    if (result.canceled || !result.assets?.length) return;
+    setUploadingAdminPhoto(true);
+    try {
+      const asset = result.assets[0];
+      const { path: storagePath, error: upErr } = await uploadImageToBucket(
+        'profile-images',
+        `${bureauId}/${selectedProfile.id}`,
+        asset.uri,
+        asset.mimeType,
+      );
+      if (upErr || !storagePath) {
+        Alert.alert('Upload Failed', upErr || 'Could not upload photo.');
+        return;
+      }
+      const res = await addAdminProfileImageViaEdge(selectedProfile.id, storagePath);
+      if (!res.success) {
+        Alert.alert('Failed', res.error || 'Could not attach photo.');
+        return;
+      }
+      await loadProfileImages(selectedProfile.id);
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Failed to upload photo.');
+    } finally {
+      setUploadingAdminPhoto(false);
+    }
+  };
+
+  const handleAdminSetCover = async (img: ProfileImage) => {
+    if (!selectedProfile || !img.id) return;
+    const res = await setAdminCoverImageViaEdge(img.id);
+    if (!res.success) {
+      Alert.alert('Failed', res.error || 'Could not set cover photo.');
+      return;
+    }
+    await loadProfileImages(selectedProfile.id);
+  };
+
+  const handleAdminDeletePhoto = async (img: ProfileImage) => {
+    if (!selectedProfile) return;
+    Alert.alert('Delete Photo', 'Remove this photo from the candidate profile?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const res = await deleteAdminProfileImageViaEdge({
+            imageId: img.id,
+            profileId: selectedProfile.id,
+            storagePath: img.storage_path,
+          });
+          if (!res.success) {
+            Alert.alert('Failed', res.error || 'Could not delete photo.');
+            return;
+          }
+          await loadProfileImages(selectedProfile.id);
+        },
+      },
+    ]);
+  };
+
+  const handleToggleAutoApprove = async (nextValue: boolean) => {
+    if (!bureauId) return;
+    setTogglingAutoApprove(true);
+    try {
+      const res = await updateBureauAutoApproveViaEdge(bureauId, nextValue);
+      if (!res.success) {
+        Alert.alert('Update Failed', res.error || 'Could not update auto-approve setting.');
+        return;
+      }
+      setAutoApproveProfiles(nextValue);
+      Alert.alert(
+        nextValue ? 'Auto-Approve Enabled' : 'Manual Review Enabled',
+        nextValue
+          ? 'New profiles under your bureau will be automatically marked as approved.'
+          : 'New profiles will wait for manual review in Pending.',
+      );
+    } finally {
+      setTogglingAutoApprove(false);
     }
   };
 
@@ -690,24 +821,23 @@ export default function BureauDashboard() {
     if (!bureauId) return;
     setUpdatingBureau(true);
     try {
-      const { error } = await supabase
-        .from('bureaus')
-        .update({
-          location: bureauLocation || null,
-          about_us: bureauAbout || null,
-          contact_phone: bureauPhone || null,
-        })
-        .eq('id', bureauId);
+      const res = await updateBureauSettingsViaEdge(bureauId, {
+        location: bureauLocation || null,
+        about_us: bureauAbout || null,
+        contact_phone: bureauPhone || null,
+        serves_all_communities: servesAllCommunities,
+        logo_url: bureauLogoPath,
+        auto_approve_profiles: autoApproveProfiles,
+      });
 
-      if (error) {
-        Alert.alert('Update Failed', error.message);
+      if (!res.success) {
+        Alert.alert('Update Failed', res.error || 'Could not update bureau settings.');
       } else {
-        Alert.alert('Success', 'Bureau profile updated successfully');
-        setIsEditingBureau(false);
+        Alert.alert('Success', 'Bureau settings updated successfully!');
         await fetchBureauData();
       }
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'An error occurred');
     } finally {
       setUpdatingBureau(false);
     }
@@ -740,7 +870,19 @@ export default function BureauDashboard() {
     );
   };
 
-  const filteredProfiles = profiles.filter((p) => p.status === (activeTab === 'add_member' ? 'pending' : activeTab));
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredProfiles = profiles.filter((p) => {
+    if (p.status !== (activeTab === 'add_member' ? 'pending' : activeTab)) return false;
+    if (genderFilter !== 'all' && p.gender !== genderFilter) return false;
+    if (normalizedQuery) {
+      const haystack = [p.full_name, p.email, p.phone, p.community, p.current_place, p.occupation]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(normalizedQuery)) return false;
+    }
+    return true;
+  });
 
   if (loading && profiles.length === 0) {
     return (
@@ -797,7 +939,7 @@ export default function BureauDashboard() {
                 if (key === 'settings') {
                   setIsEditingBureau(true);
                 } else {
-                  setActiveTab(key as any);
+                  changeActiveTab(key as any);
                   setIsEditingBureau(false);
                 }
               }}
@@ -837,11 +979,17 @@ export default function BureauDashboard() {
                       if (upErr || !storagePath) {
                         Alert.alert('Error', upErr || 'Failed to upload logo.');
                       } else {
-                        // Store normalized storage path (matching website uploadBureauLogoAdmin)
-                        await supabase.from('bureaus').update({ logo_url: storagePath }).eq('id', bureauId);
-                        const signedLogo = await resolveBureauLogoUrl(storagePath);
-                        setBureauLogoUrl(signedLogo || asset.uri);
-                        Alert.alert('Logo Updated', 'Bureau logo saved successfully!');
+                        // Persist normalized storage path securely via Edge Function
+                        // (bureau_admin has no direct UPDATE RLS policy on public.bureaus)
+                        const saveRes = await updateBureauSettingsViaEdge(bureauId!, { logo_url: storagePath });
+                        if (!saveRes.success) {
+                          Alert.alert('Error', saveRes.error || 'Failed to save logo.');
+                        } else {
+                          setBureauLogoPath(storagePath);
+                          const signedLogo = await resolveBureauLogoUrl(storagePath);
+                          setBureauLogoUrl(signedLogo || asset.uri);
+                          Alert.alert('Logo Updated', 'Bureau logo saved successfully!');
+                        }
                       }
                     } catch (e: any) {
                       Alert.alert('Error', e.message || 'Failed to upload logo.');
@@ -881,31 +1029,7 @@ export default function BureauDashboard() {
 
             <TouchableOpacity
               style={styles.saveBureauBtn}
-              onPress={async () => {
-                if (!bureauId) return;
-                setUpdatingBureau(true);
-                try {
-                  const { error } = await supabase
-                    .from('bureaus')
-                    .update({
-                      location: bureauLocation,
-                      about_us: bureauAbout,
-                      contact_phone: bureauPhone,
-                      serves_all_communities: servesAllCommunities,
-                      logo_url: bureauLogoUrl,
-                    })
-                    .eq('id', bureauId);
-                  if (error) {
-                    Alert.alert('Error', error.message);
-                  } else {
-                    Alert.alert('Success', 'Bureau settings updated successfully!');
-                  }
-                } catch (err: any) {
-                  Alert.alert('Error', err.message || 'An error occurred');
-                } finally {
-                  setUpdatingBureau(false);
-                }
-              }}
+              onPress={handleSaveBureauSettings}
               disabled={updatingBureau}
             >
               {updatingBureau ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBureauBtnText}>Save Bureau Profile</Text>}
@@ -1088,6 +1212,63 @@ export default function BureauDashboard() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={[styles.listContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchBureauData} colors={['#8B1E3F']} />}
+          ListHeaderComponent={
+            <View style={{ marginBottom: 12 }}>
+              {/* Auto-Approve Toggle Card */}
+              <View style={{ backgroundColor: '#FFFFFF', borderRadius: 14, padding: 14, borderWidth: 1, borderColor: '#EFEAE2', marginBottom: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#2C1B1F' }}>
+                    Auto-Approve New Profiles
+                  </Text>
+                  <Text style={{ fontSize: 11, color: '#706064', marginTop: 2 }}>
+                    {autoApproveProfiles
+                      ? 'ENABLED: New profiles go live automatically.'
+                      : 'DISABLED: New profiles require manual review.'}
+                  </Text>
+                </View>
+                <Switch
+                  value={autoApproveProfiles}
+                  onValueChange={handleToggleAutoApprove}
+                  disabled={togglingAutoApprove}
+                  trackColor={{ false: '#DFD6CE', true: '#86EFAC' }}
+                  thumbColor={autoApproveProfiles ? '#15803D' : '#F4F3F4'}
+                />
+              </View>
+
+              {/* Search & Gender Filter */}
+              <TextInput
+                style={{ height: 42, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5DCD0', borderRadius: 10, paddingHorizontal: 12, fontSize: 13, color: '#2C1B1F', marginBottom: 8 }}
+                placeholder="Search by name, phone, email, city, community..."
+                placeholderTextColor="#999"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+              />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {([
+                  { key: 'all', label: 'All' },
+                  { key: 'male', label: 'Grooms' },
+                  { key: 'female', label: 'Brides' },
+                ] as const).map((g) => (
+                  <TouchableOpacity
+                    key={g.key}
+                    onPress={() => setGenderFilter(g.key)}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 16,
+                      borderWidth: 1,
+                      borderColor: genderFilter === g.key ? '#8B1E3F' : '#E0D5C8',
+                      backgroundColor: genderFilter === g.key ? '#8B1E3F' : '#FFFFFF',
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: genderFilter === g.key ? '#FFFFFF' : '#5E4F52' }}>
+                      {g.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyText}>No profiles found in this category.</Text>
@@ -1294,6 +1475,35 @@ export default function BureauDashboard() {
                         <Text style={styles.noPhotoSubText}>No photos uploaded</Text>
                       </View>
                     )}
+
+                    {/* Admin Photo Management Controls */}
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+                      <TouchableOpacity
+                        style={{ backgroundColor: '#8B1E3F', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                        onPress={handleAdminAddPhoto}
+                        disabled={uploadingAdminPhoto || profileImages.length >= 5}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                          {uploadingAdminPhoto ? 'Uploading...' : `+ Add Photo (${profileImages.length}/5)`}
+                        </Text>
+                      </TouchableOpacity>
+                      {profileImages[currentImageIndex] && !profileImages[currentImageIndex].is_cover && profileImages[currentImageIndex].id && (
+                        <TouchableOpacity
+                          style={{ backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#F59E0B', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                          onPress={() => handleAdminSetCover(profileImages[currentImageIndex])}
+                        >
+                          <Text style={{ color: '#92400E', fontSize: 12, fontWeight: '700' }}>⭐ Set Cover</Text>
+                        </TouchableOpacity>
+                      )}
+                      {profileImages[currentImageIndex] && (
+                        <TouchableOpacity
+                          style={{ backgroundColor: '#FDECEA', borderWidth: 1, borderColor: '#F5C6C6', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 }}
+                          onPress={() => handleAdminDeletePhoto(profileImages[currentImageIndex])}
+                        >
+                          <Text style={{ color: '#B23B3B', fontSize: 12, fontWeight: '700' }}>🗑 Delete Photo</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
 
                     {/* Status badge */}
                     <View style={styles.statusRow}>
