@@ -22,6 +22,7 @@ import {
   formatInrPrice,
   getVendorCategoryMeta,
   normalizeExternalUrl,
+  normalizeInstagramUrl,
   resolveVendorImageUrl,
   type VendorRecord,
 } from '../../lib/vendor-constants';
@@ -80,6 +81,12 @@ export default function VendorDetailScreen({
     setFullscreenVisible(false);
     setInquirySent(false);
     setEventCity('');
+    setEventDate('');
+    setShowDatePicker(false);
+    setSelectedDateObj(new Date());
+    setEventType('');
+    setBudget('');
+    setMessage('');
 
     const load = async () => {
       if (!vendorSlug) {
@@ -109,8 +116,8 @@ export default function VendorDetailScreen({
     };
   }, [vendorSlug]);
 
-  const openExternal = (rawUrl: string | null | undefined) => {
-    const url = normalizeExternalUrl(rawUrl);
+  const openExternal = (rawUrl: string | null | undefined, isInstagram = false) => {
+    const url = isInstagram ? normalizeInstagramUrl(rawUrl) : normalizeExternalUrl(rawUrl);
     if (!url) return;
     Linking.openURL(url).catch(() =>
       Alert.alert('Unable to Open Link', 'Could not open this link on your device.'),
@@ -373,7 +380,7 @@ export default function VendorDetailScreen({
                   {vendor.instagram_url ? (
                     <TouchableOpacity
                       style={styles.socialBtn}
-                      onPress={() => openExternal(vendor.instagram_url)}
+                      onPress={() => openExternal(vendor.instagram_url, true)}
                     >
                       <Text style={styles.socialBtnText}>📸 Instagram</Text>
                     </TouchableOpacity>

@@ -12,6 +12,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
+import { formatSalary } from '../lib/formatters';
 import { MatchCard, MatchProfile } from './index';
 
 interface FavoritesScreenProps {
@@ -154,16 +155,6 @@ export default function FavoritesScreen({ onViewProfile }: FavoritesScreenProps)
       age--;
     }
     return age;
-  };
-
-  const formatSalary = (salary: number | null, currency: string) => {
-    if (!salary) return 'Not Specified';
-    const amount = Number(salary);
-    if (amount >= 100000) {
-      const lakhs = amount / 100000;
-      return `${currency} ${lakhs.toFixed(1)} Lakhs/yr`;
-    }
-    return `${currency} ${amount.toLocaleString()}/yr`;
   };
 
   if (authLoading || (loading && favorites.length === 0)) {

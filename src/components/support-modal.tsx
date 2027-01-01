@@ -41,7 +41,7 @@ export const SUPPORT_FAQS = [
   },
   {
     q: 'Will my profile be shared with other marriage bureaus?',
-    a: 'Not automatically unless you opt in. You can enable or disable partner bureau sharing anytime from My Profile.',
+    a: 'By default, partner bureau sharing is enabled so compatible families across ManaPelli bureaus can discover your profile. You can disable or re-enable it anytime from My Profile.',
   },
   {
     q: 'How do I request deletion of my account or data?',
@@ -191,7 +191,11 @@ export function SupportPortalContent({
           <View style={{ gap: 12 }}>
             <TouchableOpacity
               style={styles.emailCard}
-              onPress={() => Linking.openURL('mailto:support@manapelli.in').catch(() => {})}
+              onPress={() =>
+                Linking.openURL('mailto:support@manapelli.in').catch(() =>
+                  Alert.alert('Email Support', 'Please write to us at support@manapelli.in'),
+                )
+              }
               activeOpacity={0.85}
             >
               <Text style={styles.emailIcon}>✉️</Text>

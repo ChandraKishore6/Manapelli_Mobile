@@ -536,6 +536,10 @@ export default function RegisterProfileScreen({
         });
         if (!extRes.success) {
           console.warn('Extended profile update warning:', extRes.error);
+          Alert.alert(
+            'Partial Save Notice',
+            `Your core profile was submitted, but some additional biodata details could not be saved (${extRes.error || 'network error'}). You can update them after approval from My Profile.`,
+          );
         }
         if (extRes.autoApproved) {
           setWasAutoApproved(true);
@@ -1000,7 +1004,7 @@ export default function RegisterProfileScreen({
                       value={dobDate}
                       mode="date"
                       display="default"
-                      maximumDate={new Date(new Date().getFullYear() - 18, 0, 1)}
+                      maximumDate={new Date(new Date().getFullYear() - 18, new Date().getMonth(), new Date().getDate())}
                       onChange={onChangeDob}
                     />
                   )}
@@ -1013,7 +1017,7 @@ export default function RegisterProfileScreen({
                             value={dobDate}
                             mode="date"
                             display="spinner"
-                            maximumDate={new Date(new Date().getFullYear() - 18, 0, 1)}
+                            maximumDate={new Date(new Date().getFullYear() - 18, new Date().getMonth(), new Date().getDate())}
                             onChange={(event, date) => date && setDobDate(date)}
                           />
                           <TouchableOpacity

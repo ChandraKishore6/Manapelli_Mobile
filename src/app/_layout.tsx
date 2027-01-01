@@ -1,9 +1,9 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Linking from 'expo-linking';
-import { useColorScheme } from 'react-native';
+import { BackHandler, Text, TouchableOpacity, View, useColorScheme } from 'react-native';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppTabs, { type NavRoute } from '@/components/app-tabs';
 import { AuthProvider, useAuth } from '../hooks/useAuth';
@@ -83,7 +83,7 @@ function parseDeepLink(url: string | null):
 }
 
 function AppContent() {
-  const { session, loading, role } = useAuth();
+  const { session, loading, role, roleLoadError, retryAuthData, signOut } = useAuth();
   const [view, setView] = useState<'welcome' | 'login' | 'register_profile' | 'register_bureau'>('welcome');
   const [loginPortalType, setLoginPortalType] = useState<'user' | 'bureau_admin' | 'master_admin'>('user');
   const [preselectedCommunityId, setPreselectedCommunityId] = useState('');
@@ -96,16 +96,23 @@ function AppContent() {
   const [vendorOverlay, setVendorOverlay] = useState<'none' | 'login' | 'register' | 'portal'>('none');
   const [vendorSessionToken, setVendorSessionToken] = useState<string | null>(null);
   const [utilityOverlay, setUtilityOverlay] = useState<'none' | 'biodata' | 'support'>('none');
+  const initialUrlHandledRef = useRef(false);
+  const prevUserIdRef = useRef<string | null>(null);
   const colorScheme = useColorScheme();
 
-  const openVendorLoginOrPortal = () => {
+  const clearAllOverlays = useCallback(() => {
     setUtilityOverlay('none');
+    setVendorOverlay('none');
     setPublicProposalId(null);
     setPublicBureauSlug(null);
     setPublicVendorsOpen(false);
     setPublicVendorSlug(null);
+  }, []);
+
+  const openVendorLoginOrPortal = useCallback(() => {
     getSavedVendorToken()
       .then((tok) => {
+        clearAllOverlays();
         if (tok) {
           setVendorSessionToken(tok);
           setVendorOverlay('portal');
@@ -113,8 +120,72 @@ function AppContent() {
           setVendorOverlay('login');
         }
       })
-      .catch(() => setVendorOverlay('login'));
-  };
+      .catch(() => {
+        clearAllOverlays();
+        setVendorOverlay('login');
+      });
+  }, [clearAllOverlays]);
+
+  // Reset stale navigation/overlays cleanly on sign-out (and keep pendingDeepLink across sign-in)
+  useEffect(() => {
+    const uid = session?.user?.id ?? null;
+    const prevUid = prevUserIdRef.current;
+    prevUserIdRef.current = uid;
+    if (prevUid && !uid) {
+      clearAllOverlays();
+      setVendorSessionToken(null);
+      setPendingDeepLink(null);
+      setView('welcome');
+      setPreselectedCommunityId('');
+      setPreselectedBureauId('');
+    }
+  }, [session?.user?.id, clearAllOverlays]);
+
+  // Android hardware back button handling for overlays and unauthenticated view stack
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (utilityOverlay !== 'none') {
+        setUtilityOverlay('none');
+        return true;
+      }
+      if (publicProposalId) {
+        setPublicProposalId(null);
+        return true;
+      }
+      if (publicBureauSlug) {
+        setPublicBureauSlug(null);
+        return true;
+      }
+      if (publicVendorSlug) {
+        setPublicVendorSlug(null);
+        setPublicVendorsOpen(true);
+        return true;
+      }
+      if (publicVendorsOpen) {
+        setPublicVendorsOpen(false);
+        return true;
+      }
+      if (vendorOverlay === 'login' || vendorOverlay === 'register') {
+        setVendorOverlay('none');
+        return true;
+      }
+      if (!session && view !== 'welcome') {
+        setView('welcome');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [
+    utilityOverlay,
+    publicProposalId,
+    publicBureauSlug,
+    publicVendorSlug,
+    publicVendorsOpen,
+    vendorOverlay,
+    session,
+    view,
+  ]);
 
   useEffect(() => {
     if (!loading) {
@@ -126,108 +197,72 @@ function AppContent() {
 
   // Handle Universal Links & Android App Links (manapelli.in/p/:id, manapelli.in/b/:slug)
   // Rendered directly inside AppContent because this layout does not mount <Slot /> / <Stack />.
-  useEffect(() => {
-    const handleUrl = (url: string | null) => {
-      const target = parseDeepLink(url);
-      if (!target) return;
-      if (target.type === 'profile') {
-        setUtilityOverlay('none');
-        setVendorOverlay('none');
-        if (session && (!role || role.role === 'user')) {
-          setPublicProposalId(null);
-          setPublicBureauSlug(null);
-          setPublicVendorSlug(null);
-          setPublicVendorsOpen(false);
-          setPendingDeepLink({ screen: 'profile_detail', profileId: target.id });
-        } else {
-          setPublicBureauSlug(null);
-          setPublicVendorSlug(null);
-          setPublicVendorsOpen(false);
-          setPublicProposalId(target.id);
-        }
-      } else if (target.type === 'bureau') {
-        setUtilityOverlay('none');
-        setVendorOverlay('none');
-        setPublicProposalId(null);
-        setPublicVendorSlug(null);
-        setPublicVendorsOpen(false);
-        setPublicBureauSlug(target.slug);
-      } else if (target.type === 'vendor_detail') {
-        setUtilityOverlay('none');
-        setVendorOverlay('none');
-        if (session && (!role || role.role === 'user')) {
-          setPublicProposalId(null);
-          setPublicBureauSlug(null);
-          setPublicVendorSlug(null);
-          setPublicVendorsOpen(false);
-          setPendingDeepLink({ screen: 'vendor_detail', slug: target.slug });
-        } else {
-          setPublicProposalId(null);
-          setPublicBureauSlug(null);
-          setPublicVendorsOpen(false);
-          setPublicVendorSlug(target.slug);
-        }
-      } else if (target.type === 'vendors') {
-        setUtilityOverlay('none');
-        if (session && (!role || role.role === 'user')) {
-          setPublicProposalId(null);
-          setPublicBureauSlug(null);
-          setPublicVendorSlug(null);
-          setPublicVendorsOpen(false);
-          setVendorOverlay('none');
-          setPendingDeepLink({ screen: 'vendors' });
-        } else {
-          setPublicProposalId(null);
-          setPublicBureauSlug(null);
-          setPublicVendorSlug(null);
-          setVendorOverlay('none');
-          setPublicVendorsOpen(true);
-        }
-      } else if (target.type === 'vendor_login' || target.type === 'vendor_portal') {
-        openVendorLoginOrPortal();
-      } else if (target.type === 'register_vendor') {
-        setUtilityOverlay('none');
-        setPublicProposalId(null);
-        setPublicBureauSlug(null);
-        setPublicVendorsOpen(false);
-        setPublicVendorSlug(null);
-        setVendorOverlay('register');
-      } else if (target.type === 'biodata_maker') {
-        setVendorOverlay('none');
-        setPublicProposalId(null);
-        setPublicBureauSlug(null);
-        setPublicVendorsOpen(false);
-        setPublicVendorSlug(null);
-        if (session && (!role || role.role === 'user')) {
-          setUtilityOverlay('none');
-          setPendingDeepLink({ screen: 'biodata_maker' });
-        } else {
-          setUtilityOverlay('biodata');
-        }
-      } else if (target.type === 'support') {
-        setVendorOverlay('none');
-        setPublicProposalId(null);
-        setPublicBureauSlug(null);
-        setPublicVendorsOpen(false);
-        setPublicVendorSlug(null);
-        if (session && (!role || role.role === 'user')) {
-          setUtilityOverlay('none');
-          setPendingDeepLink({ screen: 'support' });
-        } else {
-          setUtilityOverlay('support');
-        }
+  const handleUrlRef = useRef<(url: string | null) => void>(() => {});
+  handleUrlRef.current = (url: string | null) => {
+    const target = parseDeepLink(url);
+    if (!target) return;
+    if (target.type === 'profile') {
+      clearAllOverlays();
+      if (session && (!role || role.role === 'user')) {
+        setPendingDeepLink({ screen: 'profile_detail', profileId: target.id });
+      } else {
+        setPublicProposalId(target.id);
       }
-    };
+    } else if (target.type === 'bureau') {
+      clearAllOverlays();
+      setPublicBureauSlug(target.slug);
+    } else if (target.type === 'vendor_detail') {
+      clearAllOverlays();
+      if (session && (!role || role.role === 'user')) {
+        setPendingDeepLink({ screen: 'vendor_detail', slug: target.slug });
+      } else {
+        setPublicVendorSlug(target.slug);
+      }
+    } else if (target.type === 'vendors') {
+      clearAllOverlays();
+      if (session && (!role || role.role === 'user')) {
+        setPendingDeepLink({ screen: 'vendors' });
+      } else {
+        setPublicVendorsOpen(true);
+      }
+    } else if (target.type === 'vendor_login' || target.type === 'vendor_portal') {
+      openVendorLoginOrPortal();
+    } else if (target.type === 'register_vendor') {
+      clearAllOverlays();
+      setVendorOverlay('register');
+    } else if (target.type === 'biodata_maker') {
+      clearAllOverlays();
+      if (session && (!role || role.role === 'user')) {
+        setPendingDeepLink({ screen: 'biodata_maker' });
+      } else {
+        setUtilityOverlay('biodata');
+      }
+    } else if (target.type === 'support') {
+      clearAllOverlays();
+      if (session && (!role || role.role === 'user')) {
+        setPendingDeepLink({ screen: 'support' });
+      } else {
+        setUtilityOverlay('support');
+      }
+    }
+  };
 
+  // Run initial URL routing ONCE after initial auth bootstrap finishes (never re-hijack on logout/login)
+  useEffect(() => {
+    if (loading || initialUrlHandledRef.current) return;
+    initialUrlHandledRef.current = true;
     Linking.getInitialURL()
-      .then((url) => handleUrl(url))
+      .then((url) => handleUrlRef.current(url))
       .catch(() => {});
+  }, [loading]);
 
-    const sub = Linking.addEventListener('url', ({ url }) => handleUrl(url));
+  // Listen for warm incoming links
+  useEffect(() => {
+    const sub = Linking.addEventListener('url', ({ url }) => handleUrlRef.current(url));
     return () => {
       sub.remove();
     };
-  }, [session, role?.role]);
+  }, []);
 
   if (loading) {
     return null;
@@ -247,9 +282,8 @@ function AppContent() {
           }}
           onViewFullProfile={(pid) => {
             setPublicProposalId(null);
-            if (session && (!role || role.role === 'user')) {
-              setPendingDeepLink({ screen: 'profile_detail', profileId: pid });
-            } else {
+            setPendingDeepLink({ screen: 'profile_detail', profileId: pid });
+            if (!(session && (!role || role.role === 'user'))) {
               setLoginPortalType('user');
               setView('login');
             }
@@ -267,9 +301,11 @@ function AppContent() {
           onBack={() => setPublicBureauSlug(null)}
           onRegister={(bureau) => {
             setPublicBureauSlug(null);
-            setPreselectedCommunityId('');
-            setPreselectedBureauId(bureau.id || '');
-            setView('register_profile');
+            if (!session) {
+              setPreselectedCommunityId('');
+              setPreselectedBureauId(bureau.id || '');
+              setView('register_profile');
+            }
           }}
         />
       </ThemeProvider>
@@ -429,6 +465,28 @@ function AppContent() {
     }
 
     // Authenticated role routing
+    if (!role && roleLoadError) {
+      return (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#FAF7F2', padding: 24, gap: 14 }}>
+          <Text style={{ fontSize: 18, fontWeight: '700', color: '#2D1A1E', textAlign: 'center' }}>
+            Unable to load your account role
+          </Text>
+          <Text style={{ fontSize: 14, color: '#6F6164', textAlign: 'center' }}>
+            Please check your internet connection and try again.
+          </Text>
+          <TouchableOpacity
+            onPress={() => retryAuthData()}
+            style={{ backgroundColor: '#8B1E3F', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 10 }}
+          >
+            <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Retry</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => signOut()} style={{ paddingVertical: 8 }}>
+            <Text style={{ color: '#8B1E3F', fontWeight: '600' }}>Sign Out</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
     if (role) {
       switch (role.role) {
         case 'master_admin':

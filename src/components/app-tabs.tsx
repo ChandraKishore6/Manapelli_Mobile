@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BackHandler,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -60,12 +61,27 @@ function parseNotificationRoute(data: Record<string, any> | undefined): NavRoute
   return null;
 }
 
+// Track handled notification identifiers across AppTabs remounts (e.g. sign out -> sign in)
+const handledNotificationIds = new Set<string>();
+
 export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsProps = {}) {
   const [navStack, setNavStack] = useState<NavRoute[]>([{ screen: 'home' }]);
   const insets = useSafeAreaInsets();
 
   const currentRoute = navStack[navStack.length - 1];
   const isRootTab = navStack.length === 1;
+
+  // Android hardware back button pops the custom JS navStack
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (navStack.length > 1) {
+        setNavStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [navStack.length]);
 
   const pushScreen = (route: NavRoute) => {
     setNavStack((prev) => {
@@ -93,7 +109,12 @@ export default function AppTabs({ pendingDeepLink, onDeepLinkHandled }: AppTabsP
   useEffect(() => {
     const handleResponse = (response: Notifications.NotificationResponse | null) => {
       if (!response) return;
-      const data = response.notification.request.content.data as Record<string, any> | undefined;
+      const reqId = response.notification?.request?.identifier;
+      if (reqId) {
+        if (handledNotificationIds.has(reqId)) return;
+        handledNotificationIds.add(reqId);
+      }
+      const data = response.notification?.request?.content?.data as Record<string, any> | undefined;
       const target = parseNotificationRoute(data);
       if (target) {
         pushScreen(target);

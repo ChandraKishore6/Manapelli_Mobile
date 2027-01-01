@@ -249,6 +249,7 @@ export function MatchCard({
         </View>
 
         {/* Dual Primary Action Buttons: Express Interest & Send Message */}
+        {(onExpressInterest || onSendMessage) && (
         <View style={styles.cardActionsRow}>
           <TouchableOpacity
             style={[
@@ -294,6 +295,7 @@ export function MatchCard({
             <Text style={styles.cardActionChatText}>💬 Send Message</Text>
           </TouchableOpacity>
         </View>
+        )}
       </TouchableOpacity>
     </View>
   );

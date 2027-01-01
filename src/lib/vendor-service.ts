@@ -87,10 +87,11 @@ export interface VendorFilterParams {
 async function extractFunctionError(
   error: any,
   fallback: string,
-): Promise<{ message: string; parsed?: any }> {
+): Promise<{ message: string; parsed?: any; status?: number }> {
   let msg = error?.message || fallback;
   let parsed: any = undefined;
   const ctx = error?.context;
+  const status = typeof ctx?.status === 'number' ? ctx.status : undefined;
   if (ctx && typeof ctx.json === 'function') {
     try {
       parsed = await ctx.json();
@@ -99,14 +100,14 @@ async function extractFunctionError(
       // ignore parse error
     }
   }
-  return { message: msg, parsed };
+  return { message: msg, parsed, status };
 }
 
 async function invokeFn<T = any>(
   fnName: 'public-auth-actions' | 'vendor-actions' | 'admin-actions',
   body: Record<string, unknown>,
   fallbackError: string,
-): Promise<{ success: boolean; data?: T; error?: string }> {
+): Promise<{ success: boolean; data?: T; error?: string; status?: number }> {
   try {
     const { data, error } = await supabase.functions.invoke(fnName, { body });
     if (error) {
@@ -115,6 +116,7 @@ async function invokeFn<T = any>(
         success: false,
         error: extracted.message,
         data: extracted.parsed as T | undefined,
+        status: extracted.status,
       };
     }
     const res = data as any;

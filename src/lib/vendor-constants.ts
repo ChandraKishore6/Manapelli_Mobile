@@ -241,9 +241,21 @@ export function resolveVendorImageUrl(
 export function normalizeExternalUrl(raw: string | null | undefined): string {
   const val = (raw ?? '').trim();
   if (!val) return '';
-  if (/^(javascript|data|vbscript|file):/i.test(val)) return '';
+  if (/^(javascript|data|vbscript|file|intent|tel|sms):/i.test(val)) return '';
   if (/^https?:\/\//i.test(val)) return val;
   if (val.startsWith('@')) return `https://instagram.com/${val.slice(1)}`;
+  return `https://${val}`;
+}
+
+export function normalizeInstagramUrl(raw: string | null | undefined): string {
+  const val = (raw ?? '').trim();
+  if (!val) return '';
+  if (/^(javascript|data|vbscript|file|intent|tel|sms):/i.test(val)) return '';
+  if (/^https?:\/\//i.test(val)) return val;
+  if (val.startsWith('@')) return `https://instagram.com/${val.slice(1)}`;
+  if (!val.includes('.') && !val.includes('/')) {
+    return `https://instagram.com/${val}`;
+  }
   return `https://${val}`;
 }
 

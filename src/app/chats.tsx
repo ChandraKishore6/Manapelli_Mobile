@@ -179,11 +179,20 @@ export default function ChatsListScreen({ onBack: propOnBack, onOpenChat: propOn
     fetchConversations();
   }, [profile?.id, user?.id]);
 
-  // Realtime Supabase WebSocket Listener for instant updates
+  // Realtime Supabase WebSocket Listener (filtered per participant, unique channel & debounced)
   useEffect(() => {
     if (!profile?.id) return;
 
-    const channelName = `chats-list:${profile.id}`;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        fetchConversations();
+      }, 250);
+    };
+
+    const suffix = Math.random().toString(36).slice(2, 8);
+    const channelName = `chats-list:${profile.id}:${suffix}`;
     const channel = supabase
       .channel(channelName)
       .on(
@@ -192,22 +201,24 @@ export default function ChatsListScreen({ onBack: propOnBack, onOpenChat: propOn
           event: '*',
           schema: 'public',
           table: 'messages',
+          filter: `receiver_profile_id=eq.${profile.id}`,
         },
-        (payload: any) => {
-          const newRow = payload.new;
-          // Only refresh if the message actually involves this profile
-          if (
-            newRow?.sender_profile_id === profile.id ||
-            newRow?.receiver_profile_id === profile.id ||
-            payload.eventType === 'DELETE'
-          ) {
-            fetchConversations();
-          }
-        }
+        scheduleRefresh,
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'messages',
+          filter: `sender_profile_id=eq.${profile.id}`,
+        },
+        scheduleRefresh,
       )
       .subscribe();
 
     return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
       supabase.removeChannel(channel);
     };
   }, [profile?.id]);

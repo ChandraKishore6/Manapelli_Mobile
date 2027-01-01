@@ -107,9 +107,13 @@ export function TimePickerField({ label = 'Time of Birth', value, onChange }: Ti
             mode="time"
             display={Platform.OS === 'ios' ? 'spinner' : 'default'}
             is24Hour={false}
-            onChange={(_event, selectedDate) => {
-              if (Platform.OS !== 'ios') setShow(false);
-              if (selectedDate) {
+            onChange={(event, selectedDate) => {
+              if (Platform.OS !== 'ios') {
+                setShow(false);
+                if (event.type === 'set' && selectedDate) {
+                  onChange(formatDateToDisplayTime(selectedDate));
+                }
+              } else if (selectedDate) {
                 onChange(formatDateToDisplayTime(selectedDate));
               }
             }}

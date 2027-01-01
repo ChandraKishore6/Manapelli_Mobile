@@ -318,7 +318,10 @@ function BureauDashboardInner() {
   };
 
   const fetchBureauData = async () => {
-    if (!bureauId) return;
+    if (!bureauId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const { data: bureauData } = await supabase
@@ -892,6 +895,25 @@ function BureauDashboardInner() {
     return true;
   });
 
+  if (!bureauId) {
+    return (
+      <SafeAreaView style={styles.centerContainer}>
+        <Text style={{ fontSize: 17, fontWeight: '700', color: '#2D1A1E', marginBottom: 8, textAlign: 'center', paddingHorizontal: 24 }}>
+          Bureau assignment not found
+        </Text>
+        <Text style={{ fontSize: 13, color: '#6F6164', marginBottom: 18, textAlign: 'center', paddingHorizontal: 28 }}>
+          Your account is not linked to an active marriage bureau. Please contact Master Admin or sign out and try again.
+        </Text>
+        <TouchableOpacity
+          style={{ backgroundColor: '#8B1E3F', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 10 }}
+          onPress={() => signOut()}
+        >
+          <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Sign Out</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
+
   if (loading && profiles.length === 0) {
     return (
       <View style={styles.centerContainer}>
@@ -1299,12 +1321,9 @@ function BureauDashboardInner() {
                 <StatusBadge status={item.status} />
               </View>
 
-              {item.status === 'approved' && item.last_password && (
+              {item.status === 'approved' && (
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F5F0EA' }}>
-                  <Text style={{ fontSize: 11, color: '#2E7D32', fontWeight: '600' }}>🔑 Password: </Text>
-                  <View style={{ backgroundColor: '#E8F5E9', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
-                    <Text style={{ fontSize: 12, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', color: '#1B5E20', fontWeight: '600' }}>{item.last_password}</Text>
-                  </View>
+                  <Text style={{ fontSize: 11, color: '#2E7D32', fontWeight: '600' }}>🔒 Account Active — tap to reset password</Text>
                 </View>
               )}
 
@@ -1344,8 +1363,8 @@ function BureauDashboardInner() {
       )}
 
       {/* Profile Detail Modal */}
-      {selectedProfile && (
-        <Modal animationType="slide" transparent={true} visible={!!selectedProfile} onRequestClose={() => setSelectedProfile(null)}>
+      {selectedProfile && !isApproveVisible && !isRejectVisible && (
+        <Modal animationType="slide" transparent={true} visible={!!selectedProfile && !isApproveVisible && !isRejectVisible} onRequestClose={() => setSelectedProfile(null)}>
           <View style={styles.modalOverlay}>
             <View style={styles.modalContent}>
               <View style={styles.modalHeader}>

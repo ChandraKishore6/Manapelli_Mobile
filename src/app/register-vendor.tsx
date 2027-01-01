@@ -51,6 +51,7 @@ export default function RegisterVendorScreen({
   // Step 2: Business details
   const [form, setForm] = useState<VendorFormState>(EMPTY_VENDOR_FORM);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
 
   const handleSendOtp = async () => {
     const clean = email.trim().toLowerCase();
@@ -65,6 +66,12 @@ export default function RegisterVendorScreen({
       Alert.alert(
         res.data?.isAlreadyRegistered ? 'Account Exists' : 'Error',
         res.error || 'Failed to send verification code.',
+        res.data?.isAlreadyRegistered && onShowLogin
+          ? [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Sign In', onPress: () => onShowLogin() },
+            ]
+          : undefined,
       );
       return;
     }
@@ -139,16 +146,18 @@ export default function RegisterVendorScreen({
       return;
     }
 
-    await saveVendorToken(res.data.vendorSessionToken);
+    await saveVendorToken(res.data.vendorSessionToken).catch(() => {});
+    const sessionToken = res.data.vendorSessionToken;
     Alert.alert(
       'Application Submitted!',
       'Your wedding service is now under review by ManaPelli. You can manage your listing and upload more photos in the Vendor Portal.',
       [
         {
           text: 'Open Vendor Portal',
-          onPress: () => onSuccess?.(res.data!.vendorSessionToken),
+          onPress: () => onSuccess?.(sessionToken),
         },
       ],
+      { cancelable: false },
     );
   };
 
@@ -206,6 +215,7 @@ export default function RegisterVendorScreen({
                     setEmail(t);
                     setVerifiedToken('');
                     setOtpSent(false);
+                    setOtp('');
                   }}
                   keyboardType="email-address"
                   autoCapitalize="none"
@@ -305,6 +315,7 @@ export default function RegisterVendorScreen({
                 value={form}
                 onChange={setForm}
                 showCategoryPicker
+                onUploadingChange={setUploadingPhotos}
                 uploadAuth={{
                   mode: 'registration',
                   email: email.trim().toLowerCase(),
@@ -313,15 +324,17 @@ export default function RegisterVendorScreen({
               />
 
               <TouchableOpacity
-                style={[styles.primaryBtn, submitting && { opacity: 0.7 }]}
+                style={[styles.primaryBtn, (submitting || uploadingPhotos) && { opacity: 0.7 }]}
                 onPress={handleSubmit}
-                disabled={submitting}
+                disabled={submitting || uploadingPhotos}
                 activeOpacity={0.85}
               >
                 {submitting ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.primaryBtnText}>Submit Vendor Application</Text>
+                  <Text style={styles.primaryBtnText}>
+                    {uploadingPhotos ? 'Uploading Photos...' : 'Submit Vendor Application'}
+                  </Text>
                 )}
               </TouchableOpacity>
             </View>

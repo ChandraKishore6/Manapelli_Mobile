@@ -280,7 +280,7 @@ function computeStartingPrice(
 function sanitizeSocialUrl(raw: unknown): string | null {
   const val = String(raw ?? "").trim().slice(0, 250);
   if (!val) return null;
-  if (/^(javascript|data|vbscript|file):/i.test(val)) return null;
+  if (/^(javascript|data|vbscript|file|intent|tel|sms):/i.test(val)) return null;
   return val;
 }
 
@@ -1035,6 +1035,6 @@ Deno.serve(async (req: Request) => {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unexpected server error";
     console.error("[vendor-actions] Error:", message);
-    return jsonResponse({ success: false, error: message }, 500);
+    return jsonResponse({ success: false, error: "Unexpected server error" }, 500);
   }
 });

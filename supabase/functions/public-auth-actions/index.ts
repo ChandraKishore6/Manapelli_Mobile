@@ -615,41 +615,22 @@ Deno.serve(async (req: Request) => {
         const raw = String(body?.identifier ?? "").trim();
         if (!raw) return jsonResponse({ success: true, resolvedEmail: "" });
 
+        // Security: never mutate auth.users from an unauthenticated lookup endpoint.
         if (raw.includes("@")) {
-          const emailLower = raw.toLowerCase();
-          try {
-            const { data: matchedProfile } = await supabaseAdmin
-              .from("profiles")
-              .select("user_id, email")
-              .ilike("email", emailLower)
-              .not("user_id", "is", null)
-              .limit(1)
-              .maybeSingle();
-            if (matchedProfile?.user_id) {
-              const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(
-                matchedProfile.user_id,
-              );
-              if (authUser?.user?.email && authUser.user.email.toLowerCase() !== emailLower) {
-                await supabaseAdmin.auth.admin.updateUserById(matchedProfile.user_id, {
-                  email: emailLower,
-                  email_confirm: true,
-                });
-              }
-            }
-          } catch (e) {
-            console.warn("[resolve_login_identifier] Email sync warning:", e);
-          }
-          return jsonResponse({ success: true, resolvedEmail: emailLower });
+          return jsonResponse({ success: true, resolvedEmail: raw.toLowerCase() });
         }
 
         const normalizedPhone = normalizePhoneNumber(raw);
-        if (!normalizedPhone) return jsonResponse({ success: true, resolvedEmail: raw });
+        // Require a full phone number (>= 10 digits) to prevent wildcard/substring PII enumeration
+        if (!normalizedPhone || normalizedPhone.length < 10) {
+          return jsonResponse({ success: true, resolvedEmail: "" });
+        }
 
         const { data: profile } = await supabaseAdmin
           .from("profiles")
           .select("email, user_id")
           .not("user_id", "is", null)
-          .filter("phone", "ilike", `%${normalizedPhone}%`)
+          .filter("phone", "ilike", `%${normalizedPhone}`)
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle();
@@ -657,17 +638,6 @@ Deno.serve(async (req: Request) => {
         if (profile?.user_id) {
           const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(profile.user_id);
           if (authUser?.user?.email) {
-            if (profile.email && authUser.user.email.toLowerCase() !== profile.email.toLowerCase()) {
-              try {
-                await supabaseAdmin.auth.admin.updateUserById(profile.user_id, {
-                  email: profile.email.toLowerCase(),
-                  email_confirm: true,
-                });
-                return jsonResponse({ success: true, resolvedEmail: profile.email.toLowerCase() });
-              } catch {
-                return jsonResponse({ success: true, resolvedEmail: authUser.user.email });
-              }
-            }
             return jsonResponse({ success: true, resolvedEmail: authUser.user.email });
           }
           if (profile.email) {
@@ -678,7 +648,7 @@ Deno.serve(async (req: Request) => {
         const { data: bureau } = await supabaseAdmin
           .from("bureaus")
           .select("id, contact_email, pending_admin_email, admin_user_id")
-          .filter("contact_phone", "ilike", `%${normalizedPhone}%`)
+          .filter("contact_phone", "ilike", `%${normalizedPhone}`)
           .limit(1)
           .maybeSingle();
 
@@ -717,11 +687,17 @@ Deno.serve(async (req: Request) => {
             .limit(1);
 
           if (raw.includes("@")) {
-            query = query.ilike("email", raw);
+            const safeEmail = raw.toLowerCase();
+            if (!/^[^\s@,%_()"']+@[^\s@,%_()"']+\.[^\s@,%_()"']+$/.test(safeEmail)) {
+              return jsonResponse({ success: true, notice: null });
+            }
+            query = query.eq("email", safeEmail);
           } else {
             const normalizedPhone = normalizePhoneNumber(raw);
-            if (!normalizedPhone) return jsonResponse({ success: true, notice: null });
-            query = query.filter("phone", "ilike", `%${normalizedPhone}%`);
+            if (!normalizedPhone || normalizedPhone.length < 10) {
+              return jsonResponse({ success: true, notice: null });
+            }
+            query = query.filter("phone", "ilike", `%${normalizedPhone}`);
           }
 
           const { data: profile } = await query.maybeSingle();
@@ -757,15 +733,17 @@ Deno.serve(async (req: Request) => {
         if (portal === "bureau_admin" || portal === "bureau") {
           let bQuery = supabaseAdmin.from("bureaus").select("id, name, status").limit(1);
           if (raw.includes("@")) {
-            const safeEmail = raw.toLowerCase().replace(/[,()"']/g, "");
+            const safeEmail = raw.toLowerCase().replace(/[,()"'%_\\]/g, "");
             if (!safeEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeEmail)) {
               return jsonResponse({ success: true, notice: null });
             }
-            bQuery = bQuery.or(`contact_email.ilike.${safeEmail},pending_admin_email.ilike.${safeEmail}`);
+            bQuery = bQuery.or(`contact_email.eq.${safeEmail},pending_admin_email.eq.${safeEmail}`);
           } else {
             const normalizedPhone = normalizePhoneNumber(raw);
-            if (!normalizedPhone) return jsonResponse({ success: true, notice: null });
-            bQuery = bQuery.filter("contact_phone", "ilike", `%${normalizedPhone}%`);
+            if (!normalizedPhone || normalizedPhone.length < 10) {
+              return jsonResponse({ success: true, notice: null });
+            }
+            bQuery = bQuery.filter("contact_phone", "ilike", `%${normalizedPhone}`);
           }
           const { data: bureau } = await bQuery.maybeSingle();
           if (bureau) {
@@ -1046,6 +1024,7 @@ Deno.serve(async (req: Request) => {
             .from("profiles")
             .select("id, phone")
             .not("phone", "is", null)
+            .order("id", { ascending: true })
             .range(from, to);
 
           if (qErr || !matches?.length) break;
@@ -1367,6 +1346,6 @@ ${eventType ? `💍 <b>Event:</b> ${escapeHtml(eventType)}\n` : ""}${eventDate ?
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unexpected server error";
     console.error("[public-auth-actions] Error:", message);
-    return jsonResponse({ success: false, error: message }, 500);
+    return jsonResponse({ success: false, error: "Unexpected server error" }, 500);
   }
 });

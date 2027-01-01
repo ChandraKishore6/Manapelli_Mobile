@@ -17,7 +17,7 @@
         "NSPhotoLibraryUsageDescription": "ManaPelli needs access to your photos to upload profile pictures.",
         "NSCameraUsageDescription": "ManaPelli needs camera access to take profile pictures."
       },
-      "associatedDomains": ["applinks:manapelli.in"]
+      "associatedDomains": ["applinks:manapelli.in", "applinks:www.manapelli.in"]
     },
     "android": {
       "package": "com.manapelli.app",
@@ -36,42 +36,92 @@
             {
               "scheme": "https",
               "host": "manapelli.in",
-              "pathPrefix": "/p"
+              "pathPrefix": "/p/"
             },
             {
               "scheme": "https",
               "host": "manapelli.in",
-              "pathPrefix": "/b"
+              "pathPrefix": "/b/"
             },
             {
               "scheme": "https",
               "host": "manapelli.in",
-              "pathPrefix": "/vendors"
+              "path": "/vendors"
             },
             {
               "scheme": "https",
               "host": "manapelli.in",
-              "pathPrefix": "/vendor-login"
+              "pathPrefix": "/vendors/"
             },
             {
               "scheme": "https",
               "host": "manapelli.in",
-              "pathPrefix": "/register-vendor"
+              "path": "/vendor-login"
             },
             {
               "scheme": "https",
               "host": "manapelli.in",
-              "pathPrefix": "/vendor"
+              "path": "/register-vendor"
             },
             {
               "scheme": "https",
               "host": "manapelli.in",
-              "pathPrefix": "/biodata-maker"
+              "path": "/vendor"
             },
             {
               "scheme": "https",
               "host": "manapelli.in",
-              "pathPrefix": "/support"
+              "path": "/biodata-maker"
+            },
+            {
+              "scheme": "https",
+              "host": "manapelli.in",
+              "path": "/support"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "pathPrefix": "/p/"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "pathPrefix": "/b/"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "path": "/vendors"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "pathPrefix": "/vendors/"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "path": "/vendor-login"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "path": "/register-vendor"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "path": "/vendor"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "path": "/biodata-maker"
+            },
+            {
+              "scheme": "https",
+              "host": "www.manapelli.in",
+              "path": "/support"
             }
           ],
           "category": ["DEFAULT", "BROWSABLE"]

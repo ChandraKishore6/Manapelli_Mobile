@@ -317,44 +317,41 @@ Deno.serve(async (req: Request) => {
 
         let authUserId = (profile.user_id as string | null) ?? null;
         if (!authUserId) {
-          const { data: existingWithAuth } = await supabaseAdmin
-            .from("profiles")
-            .select("user_id")
-            .ilike("email", targetEmail)
-            .not("user_id", "is", null)
-            .limit(1)
-            .maybeSingle();
-
-          if (existingWithAuth?.user_id) {
-            authUserId = existingWithAuth.user_id;
-            const { error: uErr } = await supabaseAdmin.auth.admin.updateUserById(
-              authUserId,
-              { password: effectivePassword, email_confirm: true, email: targetEmail },
+          const { data: created, error: cErr } = await supabaseAdmin.auth.admin.createUser({
+            email: targetEmail,
+            password: effectivePassword,
+            email_confirm: true,
+          });
+          if (cErr) {
+            // Security: never adopt or overwrite an existing Auth user's password by email
+            // (prevents cross-bureau or bureau_admin -> master_admin account takeover).
+            return jsonResponse(
+              {
+                success: false,
+                error:
+                  "An Auth account with this email already exists. Ask Master Admin to resolve the email conflict before approving.",
+              },
+              409,
             );
-            if (uErr) return jsonResponse({ success: false, error: uErr.message });
-          } else {
-            const { data: created, error: cErr } = await supabaseAdmin.auth.admin.createUser({
-              email: targetEmail,
-              password: effectivePassword,
-              email_confirm: true,
-            });
-            if (cErr) {
-              const matchUser = await findAuthUserByEmail(supabaseAdmin, targetEmail);
-              if (matchUser) {
-                authUserId = matchUser.id;
-                const { error: uErr } = await supabaseAdmin.auth.admin.updateUserById(
-                  authUserId,
-                  { password: effectivePassword, email_confirm: true },
-                );
-                if (uErr) return jsonResponse({ success: false, error: uErr.message });
-              } else {
-                return jsonResponse({ success: false, error: cErr.message });
-              }
-            } else {
-              authUserId = created.user.id;
-            }
           }
+          authUserId = created.user.id;
         } else {
+          // Verify caller isn't mutating a master_admin or another bureau's admin account
+          const { data: targetRoles } = await supabaseAdmin
+            .from("user_roles")
+            .select("role, bureau_id")
+            .eq("user_id", authUserId);
+          const touchesPrivileged = (targetRoles ?? []).some(
+            (r) =>
+              r.role === "master_admin" ||
+              (r.role === "bureau_admin" && r.bureau_id !== profile.bureau_id),
+          );
+          if (touchesPrivileged && !isMasterAdmin(roles)) {
+            return jsonResponse(
+              { success: false, error: "Forbidden: cannot modify a privileged account." },
+              403,
+            );
+          }
           const { error: uErr } = await supabaseAdmin.auth.admin.updateUserById(
             authUserId,
             { email: targetEmail, password: effectivePassword, email_confirm: true },
@@ -534,44 +531,59 @@ Deno.serve(async (req: Request) => {
         if (uErr) return jsonResponse({ success: false, error: uErr.message });
 
         // Sync email and/or password to auth.users if linked
+        let authSyncWarning: string | undefined;
         if (profile.user_id) {
-          const authUpdate: { email?: string; password?: string; email_confirm?: boolean } = {};
-          if (updatePayload.email !== undefined || updatePayload.phone !== undefined) {
-            const effectiveEmail =
-              typeof updatePayload.email === "string"
-                ? updatePayload.email
-                : profile.email?.trim().toLowerCase() || null;
-            const effectivePhone =
-              typeof updatePayload.phone === "string"
-                ? updatePayload.phone
-                : profile.phone || null;
-            const targetAuthEmail =
-              effectiveEmail ||
-              (effectivePhone ? `${normalizePhoneNumber(effectivePhone)}@phone.manapelli.in` : null);
-            if (targetAuthEmail) {
-              authUpdate.email = targetAuthEmail;
-              authUpdate.email_confirm = true;
+          const { data: targetRoles } = await supabaseAdmin
+            .from("user_roles")
+            .select("role, bureau_id")
+            .eq("user_id", profile.user_id);
+          const touchesPrivileged = (targetRoles ?? []).some(
+            (r) =>
+              r.role === "master_admin" ||
+              (r.role === "bureau_admin" && r.bureau_id !== profile.bureau_id),
+          );
+          if (touchesPrivileged && !isMasterAdmin(roles)) {
+            authSyncWarning = "Login credentials were not updated (privileged account).";
+          } else {
+            const authUpdate: { email?: string; password?: string; email_confirm?: boolean } = {};
+            if (updatePayload.email !== undefined || updatePayload.phone !== undefined) {
+              const effectiveEmail =
+                typeof updatePayload.email === "string"
+                  ? updatePayload.email
+                  : profile.email?.trim().toLowerCase() || null;
+              const effectivePhone =
+                typeof updatePayload.phone === "string"
+                  ? updatePayload.phone
+                  : profile.phone || null;
+              const targetAuthEmail =
+                effectiveEmail ||
+                (effectivePhone ? `${normalizePhoneNumber(effectivePhone)}@phone.manapelli.in` : null);
+              if (targetAuthEmail) {
+                authUpdate.email = targetAuthEmail;
+                authUpdate.email_confirm = true;
+              }
             }
-          }
-          if (
-            typeof updatePayload.last_password === "string" &&
-            updatePayload.last_password.trim().length >= 6
-          ) {
-            authUpdate.password = updatePayload.last_password.trim();
-          }
+            if (
+              typeof updatePayload.last_password === "string" &&
+              updatePayload.last_password.trim().length >= 6
+            ) {
+              authUpdate.password = updatePayload.last_password.trim();
+            }
 
-          if (Object.keys(authUpdate).length > 0) {
-            const { error: authErr } = await supabaseAdmin.auth.admin.updateUserById(
-              profile.user_id,
-              authUpdate,
-            );
-            if (authErr) {
-              console.warn("[admin_update_profile] Auth sync warning:", authErr.message);
+            if (Object.keys(authUpdate).length > 0) {
+              const { error: authErr } = await supabaseAdmin.auth.admin.updateUserById(
+                profile.user_id,
+                authUpdate,
+              );
+              if (authErr) {
+                console.warn("[admin_update_profile] Auth sync warning:", authErr.message);
+                authSyncWarning = authErr.message;
+              }
             }
           }
         }
 
-        return jsonResponse({ success: true });
+        return jsonResponse(authSyncWarning ? { success: true, authSyncWarning } : { success: true });
       }
 
       case "delete_profile": {
@@ -611,16 +623,23 @@ Deno.serve(async (req: Request) => {
           .eq("id", profileId);
         if (delErr) return jsonResponse({ success: false, error: delErr.message });
 
-        // Delete auth user if exists
-        const targetEmail = profile.email?.trim().toLowerCase() || null;
+        // Delete linked auth user ONLY when explicitly linked and holds no privileged/other-bureau role
         if (profile.user_id) {
-          await supabaseAdmin.auth.admin.deleteUser(profile.user_id).catch((e) => {
-            console.warn("[delete_profile] deleteUser warning:", e);
-          });
-        } else if (targetEmail) {
-          const matchUser = await findAuthUserByEmail(supabaseAdmin, targetEmail);
-          if (matchUser) {
-            await supabaseAdmin.auth.admin.deleteUser(matchUser.id).catch(() => {});
+          const { data: targetRoles } = await supabaseAdmin
+            .from("user_roles")
+            .select("role, bureau_id")
+            .eq("user_id", profile.user_id);
+          const hasOtherRole = (targetRoles ?? []).some(
+            (r) => r.role === "master_admin" || r.role === "bureau_admin",
+          );
+          const { count: otherProfiles } = await supabaseAdmin
+            .from("profiles")
+            .select("id", { count: "exact", head: true })
+            .eq("user_id", profile.user_id);
+          if (!hasOtherRole && (otherProfiles ?? 0) === 0) {
+            await supabaseAdmin.auth.admin.deleteUser(profile.user_id).catch((e) => {
+              console.warn("[delete_profile] deleteUser warning:", e);
+            });
           }
         }
 
@@ -853,7 +872,20 @@ Deno.serve(async (req: Request) => {
         if (bErr) return jsonResponse({ success: false, error: bErr.message });
 
         for (const uid of [...new Set([...adminUserIds, ...profileUserIds])]) {
-          await supabaseAdmin.auth.admin.deleteUser(uid).catch(() => {});
+          const { data: remRoles } = await supabaseAdmin
+            .from("user_roles")
+            .select("role")
+            .eq("user_id", uid);
+          const hasPrivileged = (remRoles ?? []).some(
+            (r) => r.role === "master_admin" || r.role === "bureau_admin",
+          );
+          const { count: remProfiles } = await supabaseAdmin
+            .from("profiles")
+            .select("id", { count: "exact", head: true })
+            .eq("user_id", uid);
+          if (!hasPrivileged && (remProfiles ?? 0) === 0) {
+            await supabaseAdmin.auth.admin.deleteUser(uid).catch(() => {});
+          }
         }
 
         return jsonResponse({ success: true });
@@ -1148,6 +1180,23 @@ Deno.serve(async (req: Request) => {
           return jsonResponse({ success: false, error: "Missing communityId" }, 400);
         }
 
+        // Check if any profiles reference this community BEFORE deleting bureaus/mappings
+        const { count: refProfiles } = await supabaseAdmin
+          .from("profiles")
+          .select("id", { count: "exact", head: true })
+          .eq("community_id", communityId);
+
+        if ((refProfiles ?? 0) > 0) {
+          await supabaseAdmin
+            .from("communities")
+            .update({ is_active: false, updated_at: new Date().toISOString() })
+            .eq("id", communityId);
+          return jsonResponse({
+            success: true,
+            deactivatedOnly: true,
+          });
+        }
+
         const { data: officialBureaus } = await supabaseAdmin
           .from("bureaus")
           .select("id")
@@ -1156,6 +1205,17 @@ Deno.serve(async (req: Request) => {
 
         if (officialBureaus?.length) {
           const officialIds = officialBureaus.map((b) => b.id);
+          const { count: officialProfiles } = await supabaseAdmin
+            .from("profiles")
+            .select("id", { count: "exact", head: true })
+            .in("bureau_id", officialIds);
+          if ((officialProfiles ?? 0) > 0) {
+            await supabaseAdmin
+              .from("communities")
+              .update({ is_active: false, updated_at: new Date().toISOString() })
+              .eq("id", communityId);
+            return jsonResponse({ success: true, deactivatedOnly: true });
+          }
           await supabaseAdmin.from("bureau_communities").delete().in("bureau_id", officialIds);
           await supabaseAdmin.from("bureaus").delete().in("id", officialIds);
         }
@@ -1168,15 +1228,11 @@ Deno.serve(async (req: Request) => {
           .eq("id", communityId);
 
         if (dErr) {
-          // If profiles still reference this community, deactivate instead of failing
           await supabaseAdmin
             .from("communities")
             .update({ is_active: false, updated_at: new Date().toISOString() })
             .eq("id", communityId);
-          return jsonResponse({
-            success: true,
-            deactivatedOnly: true,
-          });
+          return jsonResponse({ success: true, deactivatedOnly: true });
         }
 
         return jsonResponse({ success: true, deactivatedOnly: false });
@@ -1600,6 +1656,6 @@ Deno.serve(async (req: Request) => {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unexpected server error";
     console.error("[admin-actions] Error:", message);
-    return jsonResponse({ success: false, error: message }, 500);
+    return jsonResponse({ success: false, error: "Unexpected server error" }, 500);
   }
 });

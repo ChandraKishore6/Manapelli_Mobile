@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { registerForPushNotificationsAsync } from '../lib/notifications';
+import { clearPhotoCache } from '../lib/photoCache';
 
 export interface UserProfile {
   id: string;
@@ -73,8 +74,10 @@ interface AuthContextType {
   role: UserRole | null;
   profile: UserProfile | null;
   loading: boolean;
+  roleLoadError: boolean;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  retryAuthData: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -83,8 +86,10 @@ const AuthContext = createContext<AuthContextType>({
   role: null,
   profile: null,
   loading: true,
+  roleLoadError: false,
   signOut: async () => {},
   refreshProfile: async () => {},
+  retryAuthData: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -93,8 +98,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [role, setRole] = useState<UserRole | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [roleLoadError, setRoleLoadError] = useState(false);
+  const requestIdRef = useRef(0);
+  const currentLoadedUserIdRef = useRef<string | null>(null);
+  const inFlightUserIdRef = useRef<string | null>(null);
+  const activeProfileRef = useRef<UserProfile | null>(null);
+
+  useEffect(() => {
+    activeProfileRef.current = profile;
+  }, [profile]);
 
   const fetchUserData = async (currentUser: User): Promise<boolean> => {
+    const reqId = ++requestIdRef.current;
+    inFlightUserIdRef.current = currentUser.id;
     try {
       // 1. Fetch user role
       const { data: rolesData, error: roleError } = await supabase
@@ -103,10 +119,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .eq('user_id', currentUser.id)
         .limit(1);
 
+      if (reqId !== requestIdRef.current) return false;
+
       if (roleError) {
         console.error('Error fetching user role:', roleError.message);
-      } else if (rolesData && rolesData.length > 0) {
-        setRole(rolesData[0] as UserRole);
+        setRoleLoadError(true);
+      } else {
+        setRoleLoadError(false);
+        setRole(rolesData && rolesData.length > 0 ? (rolesData[0] as UserRole) : null);
       }
 
       // 2. Fetch profile details (for members)
@@ -116,91 +136,150 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .eq('user_id', currentUser.id)
         .limit(1);
 
+      if (reqId !== requestIdRef.current) return false;
+
       if (profileError) {
         console.error('Error fetching profile:', profileError.message);
       } else if (profilesData && profilesData.length > 0) {
         const prof = profilesData[0] as UserProfile;
         setProfile(prof);
         registerForPushNotificationsAsync(prof.id);
+      } else {
+        setProfile(null);
       }
 
-      return !roleError && !profileError;
+      const ok = !roleError && !profileError;
+      if (ok && reqId === requestIdRef.current) {
+        currentLoadedUserIdRef.current = currentUser.id;
+      }
+      return ok;
     } catch (err) {
-      console.error('Failed to fetch user supplementary data:', err);
+      if (reqId === requestIdRef.current) {
+        console.error('Failed to fetch user supplementary data:', err);
+        setRoleLoadError(true);
+      }
       return false;
+    } finally {
+      if (reqId === requestIdRef.current) {
+        inFlightUserIdRef.current = null;
+      }
     }
   };
 
   const refreshProfile = async () => {
     if (!user) return;
-    const { data: profilesData } = await supabase
+    const { data: profilesData, error } = await supabase
       .from('profiles')
       .select('*')
       .eq('user_id', user.id)
       .limit(1);
-    if (profilesData && profilesData.length > 0) {
+    if (!error && profilesData && profilesData.length > 0) {
       setProfile(profilesData[0] as UserProfile);
     }
   };
 
+  const retryAuthData = async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      await fetchUserData(user);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    let currentLoadedUserId: string | null = null;
+    let mounted = true;
 
-    // Initial fetch
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        fetchUserData(session.user)
-          .then((ok) => {
-            if (ok) currentLoadedUserId = session.user.id;
-          })
-          .finally(() => setLoading(false));
-      } else {
-        setLoading(false);
-      }
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => {
+        if (!mounted) return;
+        setSession(session);
+        setUser(session?.user ?? null);
+        if (session?.user) {
+          fetchUserData(session.user).finally(() => {
+            if (mounted) setLoading(false);
+          });
+        } else {
+          setLoading(false);
+        }
+      })
+      .catch((err) => {
+        console.error('getSession error:', err);
+        if (mounted) setLoading(false);
+      });
 
-    // Listen to changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (event, currentSession) => {
+        if (!mounted) return;
         setSession(currentSession);
         setUser(currentSession?.user ?? null);
 
         if (currentSession?.user) {
-          // Only show full-screen loading when switching to a different user (never flash blank on TOKEN_REFRESHED / USER_UPDATED)
-          const isNewUser = currentSession.user.id !== currentLoadedUserId;
-          if (event === 'SIGNED_IN' && isNewUser) {
-            setLoading(true);
-            const ok = await fetchUserData(currentSession.user);
-            if (ok) currentLoadedUserId = currentSession.user.id;
-            setLoading(false);
-          } else if (isNewUser) {
-            const ok = await fetchUserData(currentSession.user);
-            if (ok) currentLoadedUserId = currentSession.user.id;
+          const uid = currentSession.user.id;
+          const alreadyLoaded = currentLoadedUserIdRef.current === uid;
+          const alreadyInFlight = inFlightUserIdRef.current === uid;
+          if (!alreadyLoaded && !alreadyInFlight) {
+            if (event === 'SIGNED_IN') {
+              setLoading(true);
+              try {
+                await fetchUserData(currentSession.user);
+              } finally {
+                if (mounted) setLoading(false);
+              }
+            } else {
+              await fetchUserData(currentSession.user);
+            }
           }
         } else {
-          currentLoadedUserId = null;
+          requestIdRef.current += 1;
+          currentLoadedUserIdRef.current = null;
+          inFlightUserIdRef.current = null;
           setRole(null);
           setProfile(null);
+          setRoleLoadError(false);
           setLoading(false);
         }
       }
     );
 
     return () => {
+      mounted = false;
       subscription.unsubscribe();
     };
   }, []);
 
   const signOut = async () => {
     setLoading(true);
-    await supabase.auth.signOut();
-    setSession(null);
-    setUser(null);
-    setRole(null);
-    setProfile(null);
-    setLoading(false);
+    const profId = activeProfileRef.current?.id;
+    try {
+      if (profId) {
+        await supabase.from('profiles').update({ push_token: null }).eq('id', profId);
+      }
+    } catch {
+      // non-fatal
+    }
+    try {
+      await clearPhotoCache();
+    } catch {
+      // non-fatal
+    }
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.error('Sign out error:', err);
+    } finally {
+      requestIdRef.current += 1;
+      currentLoadedUserIdRef.current = null;
+      inFlightUserIdRef.current = null;
+      setSession(null);
+      setUser(null);
+      setRole(null);
+      setProfile(null);
+      setRoleLoadError(false);
+      setLoading(false);
+    }
   };
 
   return (
@@ -211,8 +290,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         role,
         profile,
         loading,
+        roleLoadError,
         signOut,
         refreshProfile,
+        retryAuthData,
       }}
     >
       {children}

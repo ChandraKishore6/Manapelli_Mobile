@@ -71,7 +71,41 @@ export default function InterestsScreen({ onBack: propOnBack, onOpenChat: propOn
     }
 
     try {
-      // 1. Fetch Received Interests
+      // Prefer SECURITY DEFINER RPC (works cleanly under strict profiles RLS & filters bidirectional blocks)
+      const { data: rpcRows, error: rpcErr } = await supabase.rpc('list_my_interests');
+      if (!rpcErr && Array.isArray(rpcRows)) {
+        const parsedReceived: InterestItem[] = [];
+        const parsedSent: InterestItem[] = [];
+        for (const r of rpcRows as any[]) {
+          if (!r?.peer_id) continue;
+          const item: InterestItem = {
+            id: r.interest_id,
+            status: r.status,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            profile: {
+              id: r.peer_id,
+              full_name: r.peer_full_name || 'Candidate',
+              dob: r.peer_dob,
+              gender: r.direction === 'received' ? 'male' : 'female',
+              occupation: r.peer_occupation,
+              current_place: r.peer_current_place || r.peer_native_place,
+              cover_image_path: r.peer_cover_image_path,
+              bureau_name: r.peer_bureau_name,
+            },
+          };
+          if (r.direction === 'received') parsedReceived.push(item);
+          else parsedSent.push(item);
+        }
+        setReceivedList(parsedReceived);
+        setSentList(parsedSent);
+        const paths = [...parsedReceived, ...parsedSent].map((i) => i.profile.cover_image_path);
+        const cached = await getCachedSignedUrls(paths);
+        setPhotosMap(cached);
+        return;
+      }
+
+      // 1. Fallback direct query (legacy pre-migration)
       const { data: recData, error: recError } = await supabase
         .from('interests')
         .select(`
@@ -86,22 +120,24 @@ export default function InterestsScreen({ onBack: propOnBack, onOpenChat: propOn
 
       if (recError) console.error('Error fetching received interests:', recError.message);
 
-      const parsedReceived: InterestItem[] = (recData || []).map((row: any) => ({
-        id: row.id,
-        status: row.status,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        profile: {
-          id: row.sender?.id,
-          full_name: row.sender?.full_name || 'Candidate',
-          dob: row.sender?.dob,
-          gender: row.sender?.gender || 'male',
-          occupation: row.sender?.occupation,
-          current_place: row.sender?.current_place,
-          cover_image_path: row.sender?.cover_image_path,
-          bureau_name: row.sender?.bureaus?.name,
-        },
-      }));
+      const parsedReceived: InterestItem[] = (recData || [])
+        .filter((row: any) => Boolean(row.sender?.id))
+        .map((row: any) => ({
+          id: row.id,
+          status: row.status,
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+          profile: {
+            id: row.sender.id,
+            full_name: row.sender.full_name || 'Candidate',
+            dob: row.sender.dob,
+            gender: row.sender.gender || 'male',
+            occupation: row.sender.occupation,
+            current_place: row.sender.current_place,
+            cover_image_path: row.sender.cover_image_path,
+            bureau_name: row.sender.bureaus?.name,
+          },
+        }));
 
       // 2. Fetch Sent Interests
       const { data: sentData, error: sentError } = await supabase
@@ -118,16 +154,18 @@ export default function InterestsScreen({ onBack: propOnBack, onOpenChat: propOn
 
       if (sentError) console.error('Error fetching sent interests:', sentError.message);
 
-      const parsedSent: InterestItem[] = (sentData || []).map((row: any) => ({
-        id: row.id,
-        status: row.status,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        profile: {
-          id: row.receiver?.id,
-          full_name: row.receiver?.full_name || 'Candidate',
-          dob: row.receiver?.dob,
-          gender: row.receiver?.gender || 'female',
+      const parsedSent: InterestItem[] = (sentData || [])
+        .filter((row: any) => Boolean(row.receiver?.id))
+        .map((row: any) => ({
+          id: row.id,
+          status: row.status,
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+          profile: {
+            id: row.receiver.id,
+            full_name: row.receiver.full_name || 'Candidate',
+            dob: row.receiver.dob,
+            gender: row.receiver.gender || 'female',
           occupation: row.receiver?.occupation,
           current_place: row.receiver?.current_place,
           cover_image_path: row.receiver?.cover_image_path,

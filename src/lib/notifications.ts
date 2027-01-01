@@ -73,46 +73,6 @@ export async function registerForPushNotificationsAsync(profileId?: string): Pro
 }
 
 /**
- * Sends a push notification via Expo's Push API endpoint.
- */
-export async function sendExpoPushNotification(
-  pushToken: string,
-  title: string,
-  body: string,
-  data?: Record<string, any>
-): Promise<boolean> {
-  if (!pushToken || !pushToken.startsWith('ExponentPushToken')) {
-    return false;
-  }
-
-  const message = {
-    to: pushToken,
-    sound: 'default',
-    title,
-    body,
-    data: data || {},
-  };
-
-  try {
-    const response = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Accept-encoding': 'gzip, deflate',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(message),
-    });
-
-    const resData = await response.json();
-    return resData?.data?.status === 'ok';
-  } catch (error) {
-    console.error('Failed to send push notification:', error);
-    return false;
-  }
-}
-
-/**
  * Dispatches a push notification via authenticated server-side Edge Function
  * (avoids exposing another user's push_token and works cleanly under profiles RLS).
  */

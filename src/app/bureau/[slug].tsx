@@ -54,25 +54,41 @@ export default function PublicBureauScreen({
   };
 
   useEffect(() => {
+    let active = true;
     const fetchBureau = async () => {
-      if (!slug) return;
+      if (!slug) {
+        if (active) {
+          setBureau(null);
+          setLoading(false);
+        }
+        return;
+      }
       setLoading(true);
+      setBureau(null);
       try {
         const { data, error } = await supabase.rpc('get_public_bureau_by_slug', { _slug: slug });
+        if (!active) return;
         if (error) {
           console.error('Error fetching bureau:', error.message);
         } else if (data) {
           const row = Array.isArray(data) ? data[0] : data;
-          const resolvedLogo = await resolveBureauLogoUrl(row?.logo_url);
-          setBureau({ ...(row as PublicBureau), logo_url: resolvedLogo });
+          if (row && row.id) {
+            const resolvedLogo = await resolveBureauLogoUrl(row.logo_url);
+            if (active) setBureau({ ...(row as PublicBureau), logo_url: resolvedLogo });
+          } else {
+            setBureau(null);
+          }
         }
       } catch (err) {
         console.error(err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchBureau();
+    return () => {
+      active = false;
+    };
   }, [slug]);
 
   if (loading) {
@@ -156,13 +172,25 @@ export default function PublicBureauScreen({
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Get in Touch</Text>
           {bureau.contact_phone && (
-            <TouchableOpacity style={styles.contactRow} onPress={() => Linking.openURL(`tel:${bureau.contact_phone}`)}>
+            <TouchableOpacity
+              style={styles.contactRow}
+              onPress={() => {
+                const digits = bureau.contact_phone!.replace(/[^0-9+]/g, '');
+                if (!digits) return;
+                Linking.openURL(`tel:${digits}`).catch(() => {});
+              }}
+            >
               <Text style={styles.contactIcon}>📞</Text>
               <Text style={styles.contactValue}>{bureau.contact_phone}</Text>
             </TouchableOpacity>
           )}
           {bureau.contact_email && (
-            <TouchableOpacity style={styles.contactRow} onPress={() => Linking.openURL(`mailto:${bureau.contact_email}`)}>
+            <TouchableOpacity
+              style={styles.contactRow}
+              onPress={() =>
+                Linking.openURL(`mailto:${bureau.contact_email}`).catch(() => {})
+              }
+            >
               <Text style={styles.contactIcon}>✉️</Text>
               <Text style={styles.contactValue}>{bureau.contact_email}</Text>
             </TouchableOpacity>

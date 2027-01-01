@@ -84,7 +84,33 @@ export default function ProfileViewsScreen({ onBack: propOnBack, onOpenChat: pro
     }
 
     try {
-      // 1. Query profile_views joined with viewer profile & bureau
+      // Prefer SECURITY DEFINER RPC (works under strict profiles RLS & filters bidirectional blocks)
+      const { data: rpcRows, error: rpcErr } = await supabase.rpc('list_profile_views');
+      if (!rpcErr && Array.isArray(rpcRows)) {
+        const uniqueViews: ViewItem[] = (rpcRows as any[])
+          .filter((r) => Boolean(r?.viewer_id))
+          .map((r) => ({
+            profile: {
+              id: r.viewer_id,
+              full_name: r.viewer_full_name || 'Candidate',
+              dob: r.viewer_dob,
+              gender: 'male',
+              occupation: r.viewer_occupation,
+              current_place: r.viewer_current_place || r.viewer_native_place,
+              cover_image_path: r.viewer_cover_image_path,
+              bureau_name: r.viewer_bureau_name,
+            },
+            latestViewedAt: r.viewed_at,
+            viewCount: 1,
+          }));
+        setViewsList(uniqueViews);
+        const paths = uniqueViews.map((v) => v.profile.cover_image_path);
+        const cached = await getCachedSignedUrls(paths);
+        setPhotosMap(cached);
+        return;
+      }
+
+      // 1. Fallback direct query (legacy pre-migration)
       const { data: rows, error } = await supabase
         .from('profile_views')
         .select(`

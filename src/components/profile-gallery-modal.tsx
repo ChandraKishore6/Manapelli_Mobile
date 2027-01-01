@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Dimensions,
   Modal,
@@ -28,6 +28,12 @@ export function ProfileGalleryModal({
   onClose,
 }: ProfileGalleryModalProps) {
   const [activeIndex, setActiveIndex] = useState(initialIndex);
+
+  useEffect(() => {
+    if (visible) {
+      setActiveIndex(Math.min(Math.max(0, initialIndex), Math.max(0, images.length - 1)));
+    }
+  }, [visible, initialIndex, images.length]);
 
   if (!visible || images.length === 0) return null;
 

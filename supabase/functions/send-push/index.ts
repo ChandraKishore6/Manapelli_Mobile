@@ -98,6 +98,7 @@ Deno.serve(async (req: Request) => {
       supabaseAdmin
         .from("interests")
         .select("id")
+        .in("status", ["pending", "accepted"])
         .or(
           `and(sender_profile_id.eq.${senderProfile.id},receiver_profile_id.eq.${receiverProfileId}),and(sender_profile_id.eq.${receiverProfileId},receiver_profile_id.eq.${senderProfile.id})`,
         )
@@ -152,6 +153,6 @@ Deno.serve(async (req: Request) => {
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unexpected server error";
     console.error("[send-push] Error:", message);
-    return jsonResponse({ success: false, error: message }, 500);
+    return jsonResponse({ success: false, error: "Unexpected server error" }, 500);
   }
 });

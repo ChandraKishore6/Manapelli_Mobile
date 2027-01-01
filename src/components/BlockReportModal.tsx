@@ -98,12 +98,17 @@ export function BlockReportModal({
       if (reportError) throw reportError;
 
       // 2. Auto-block reported profile for safety
-      await supabase.from('user_blocks').upsert(
+      const { error: blockError } = await supabase.from('user_blocks').upsert(
         { blocker_profile_id: myProfileId, blocked_profile_id: targetProfileId },
         { onConflict: 'blocker_profile_id,blocked_profile_id' }
       );
 
-      Alert.alert('Report Submitted', 'Thank you for reporting. Candidate has been reported and blocked for your safety.');
+      Alert.alert(
+        'Report Submitted',
+        blockError
+          ? 'Your report was submitted for review, but auto-blocking failed. Please use Block User to hide this profile.'
+          : 'Thank you for reporting. Candidate has been reported and blocked for your safety.',
+      );
       setMode('options');
       setDetails('');
       onClose();

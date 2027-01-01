@@ -375,9 +375,8 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
       Alert.alert('Name Required', 'Please enter Candidate Full Name before sharing your biodata.');
       return;
     }
-    setSaving(true);
-    await recordSubmission();
-    setSaving(false);
+    // Non-blocking telemetry so Share Sheet opens immediately even on slow/offline networks
+    recordSubmission().catch(() => {});
     try {
       await Share.share({ message: buildBiodataText(form) });
     } catch {
@@ -429,7 +428,12 @@ export default function BiodataMakerScreen({ onBack }: BiodataMakerScreenProps) 
               onPress={() => setSelectedTemplate(t.id)}
             >
               <View style={[styles.tplSwatch, { backgroundColor: t.accent }]} />
-              <Text style={[styles.tplText, active && { fontWeight: '800', color: '#2D1A1E' }]}>
+              <Text
+                style={[
+                  styles.tplText,
+                  active && { fontWeight: '800', color: t.id === 'midnight-velvet' ? t.text : '#2D1A1E' },
+                ]}
+              >
                 {t.name}
               </Text>
             </TouchableOpacity>
@@ -713,7 +717,7 @@ const styles = StyleSheet.create({
   backBtnText: { fontSize: 16, fontWeight: '600', color: '#8B1E3F' },
   headerTitle: { fontSize: 17, fontWeight: '700', color: '#2D1A1E' },
   headerSpacer: { minWidth: 64 },
-  tplStrip: { maxHeight: 50, backgroundColor: '#FFFFFF', paddingVertical: 8 },
+  tplStrip: { flexGrow: 0, backgroundColor: '#FFFFFF', paddingVertical: 8 },
   tplChip: {
     flexDirection: 'row',
     alignItems: 'center',

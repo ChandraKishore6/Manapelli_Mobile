@@ -39,8 +39,11 @@ export default function VendorsScreen({ onBack, onSelectVendor }: VendorsScreenP
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const requestIdRef = React.useRef(0);
+
   const loadVendors = useCallback(
     async (isRefresh = false) => {
+      const reqId = ++requestIdRef.current;
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setErrorMsg(null);
@@ -51,6 +54,8 @@ export default function VendorsScreen({ onBack, onSelectVendor }: VendorsScreenP
         q: searchText.trim() || undefined,
         maxPrice: maxPrice !== 'all' ? Number(maxPrice) : undefined,
       });
+
+      if (reqId !== requestIdRef.current) return;
 
       if (error) {
         setErrorMsg(error);
@@ -309,7 +314,7 @@ export default function VendorsScreen({ onBack, onSelectVendor }: VendorsScreenP
         data={loading ? [] : vendors}
         keyExtractor={(item) => item.id}
         renderItem={renderVendorCard}
-        ListHeaderComponent={renderHeader}
+        ListHeaderComponent={renderHeader()}
         contentContainerStyle={[
           styles.listContent,
           { paddingBottom: Math.max(insets.bottom + 24, 36) },

@@ -90,7 +90,7 @@ export default function WelcomeScreen({
               style={styles.hubPrimaryBtnMember}
               onPress={onShowRegisterProfile}
               activeOpacity={0.85}
-              hitSlop={{ top: 8, bottom: 8, left: 12, right: 12 }}
+              hitSlop={{ top: 4, bottom: 4, left: 12, right: 12 }}
             >
               <Text style={styles.hubPrimaryBtnTextMember}>Create Profile</Text>
             </TouchableOpacity>
@@ -99,7 +99,7 @@ export default function WelcomeScreen({
               style={styles.hubSecondaryBtnMember}
               onPress={onShowMemberLogin}
               activeOpacity={0.8}
-              hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
+              hitSlop={{ top: 4, bottom: 8, left: 16, right: 16 }}
             >
               <Text style={styles.hubSecondaryBtnTextMember}>Sign In to Account →</Text>
             </TouchableOpacity>
@@ -123,7 +123,7 @@ export default function WelcomeScreen({
               style={styles.hubPrimaryBtnBureau}
               onPress={onShowBureauLogin}
               activeOpacity={0.85}
-              hitSlop={{ top: 8, bottom: 8, left: 12, right: 12 }}
+              hitSlop={{ top: 4, bottom: 4, left: 12, right: 12 }}
             >
               <Text style={styles.hubPrimaryBtnTextBureau}>Sign In as Bureau</Text>
             </TouchableOpacity>
@@ -132,7 +132,7 @@ export default function WelcomeScreen({
               style={styles.hubSecondaryBtnBureau}
               onPress={onShowRegisterBureau}
               activeOpacity={0.8}
-              hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
+              hitSlop={{ top: 4, bottom: 8, left: 16, right: 16 }}
             >
               <Text style={styles.hubSecondaryBtnTextBureau}>Register your Bureau →</Text>
             </TouchableOpacity>
@@ -166,7 +166,7 @@ export default function WelcomeScreen({
                 style={styles.vendorSecondaryBtn}
                 onPress={onShowVendorLogin}
                 activeOpacity={0.8}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 2 }}
               >
                 <Text style={styles.vendorSecondaryBtnText}>Vendor Login</Text>
               </TouchableOpacity>
@@ -174,7 +174,7 @@ export default function WelcomeScreen({
                 style={styles.vendorSecondaryBtn}
                 onPress={onShowRegisterVendor}
                 activeOpacity={0.8}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                hitSlop={{ top: 6, bottom: 6, left: 2, right: 4 }}
               >
                 <Text style={styles.vendorSecondaryBtnText}>List Service →</Text>
               </TouchableOpacity>
@@ -215,7 +215,7 @@ export default function WelcomeScreen({
               <Text style={styles.footerLinkText}>Terms of Service</Text>
             </TouchableOpacity>
           </View>
-          <Text style={styles.footerText}>© 2026. All bureaus are independently operated.</Text>
+          <Text style={styles.footerText}>© {new Date().getFullYear()}. All bureaus are independently operated.</Text>
 
           {/* Master Admin Portal discreet link */}
           <TouchableOpacity

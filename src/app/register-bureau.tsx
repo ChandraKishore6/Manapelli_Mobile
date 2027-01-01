@@ -194,18 +194,23 @@ export default function RegisterBureauScreen({ onShowWelcome }: RegisterBureauPr
         }
       );
 
+      if (submitError) {
+        Alert.alert('Submission Failed', submitError.message);
+        return;
+      }
+
       if (newBureauId && servesAllCommunities) {
         const flagRes = await setPendingBureauAllCommunities(newBureauId, contactEmail);
         if (!flagRes.success) {
           console.warn('serves_all_communities update warning:', flagRes.error);
+          Alert.alert(
+            'Partial Save Notice',
+            'Your bureau application was submitted, but the Universal Bureau setting could not be saved automatically. Master Admin can enable it during review.',
+          );
         }
       }
 
-      if (submitError) {
-        Alert.alert('Submission Failed', submitError.message);
-      } else {
-        setSuccess(true);
-      }
+      setSuccess(true);
     } catch (err) {
       console.error(err);
       Alert.alert('Error', 'An unexpected error occurred. Please try again.');

@@ -16,6 +16,11 @@ export function normalizePhoneNumber(rawPhone?: string | null): string {
     return digits;
   }
 
+  // Indian number with country code +91 followed by trunk 0 (+91 09876543210)
+  if (digits.length === 13 && digits.startsWith('910')) {
+    return digits.slice(3);
+  }
+
   // Indian number with country code +91
   if (digits.length === 12 && digits.startsWith('91')) {
     return digits.slice(2);

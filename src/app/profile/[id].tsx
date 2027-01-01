@@ -16,6 +16,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../hooks/useAuth';
 import { getCachedSignedUrl, getCachedSignedUrls } from '../../lib/photoCache';
 import { ProfileGalleryModal } from '../../components/profile-gallery-modal';
 import { maskPhoneNumber, maskEmail } from '../../lib/contactMask';
@@ -89,6 +90,7 @@ interface ProfileDetailScreenProps {
 
 export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, onOpenChat }: ProfileDetailScreenProps) {
   const insets = useSafeAreaInsets();
+  const { profile: myProfile } = useAuth();
   const params = useLocalSearchParams();
   const id = propId || (params.id as string);
   const router = useRouter();
@@ -115,6 +117,14 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
   const fetchProfileDetails = async () => {
     if (!id) return;
     setLoading(true);
+    setProfile(null);
+    setImages([]);
+    setSignedCoverUrl(null);
+    setActiveImageIndex(0);
+    setInterestStatus(null);
+    setInterestId(null);
+    setIsInterestSender(false);
+    setGalleryVisible(false);
     try {
       // 1. Fetch full profile details via SECURITY DEFINER RPC (respects bureau/block/community RLS)
       const { data: profileData, error: profileError } = await supabase
@@ -329,24 +339,23 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
           onPress: async () => {
             setBlocking(true);
             try {
-              const { data: meUser } = await supabase.auth.getUser();
-              if (!meUser?.user) return;
-              
-              const { error } = await supabase
-                .rpc('block_profile', {
-                  _profile_id: id
-                });
-              
-              if (error) {
-                if (error.code === '23505') {
-                  Alert.alert('User Blocked', 'This user is already blocked.');
-                } else {
-                  Alert.alert('Error', error.message);
-                  return;
-                }
+              if (!myProfile?.id) {
+                Alert.alert('Error', 'Unable to verify your profile. Please try again.');
+                return;
               }
-              
-              Alert.alert('Blocked', 'This user has been blocked.');
+              const { error } = await supabase
+                .from('user_blocks')
+                .upsert(
+                  { blocker_profile_id: myProfile.id, blocked_profile_id: id },
+                  { onConflict: 'blocker_profile_id,blocked_profile_id' },
+                );
+
+              if (error) {
+                Alert.alert('Error', error.message);
+                return;
+              }
+
+              Alert.alert('Blocked', 'This user has been blocked and will no longer appear in your matches or messages.');
               handleBack();
             } catch (err: any) {
               Alert.alert('Error', err.message || 'An error occurred.');
@@ -376,15 +385,18 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
   const submitReport = async (reason: string) => {
     setReporting(true);
     try {
-      const { data: meUser } = await supabase.auth.getUser();
-      if (!meUser?.user) return;
+      if (!myProfile?.id) {
+        Alert.alert('Error', 'Unable to verify your profile. Please try again.');
+        return;
+      }
 
       const { error: reportError } = await supabase
-        .from('reported_profiles')
+        .from('user_reports')
         .insert({
-          reporter_id: meUser.user.id,
+          reporter_profile_id: myProfile.id,
           reported_profile_id: id,
-          reason: reason
+          reason,
+          status: 'pending',
         });
 
       if (reportError) {
@@ -392,14 +404,18 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
         return;
       }
 
-      await supabase
-        .rpc('block_profile', {
-          _profile_id: id
-        });
+      const { error: blockError } = await supabase
+        .from('user_blocks')
+        .upsert(
+          { blocker_profile_id: myProfile.id, blocked_profile_id: id },
+          { onConflict: 'blocker_profile_id,blocked_profile_id' },
+        );
 
       Alert.alert(
         'Report Submitted',
-        'Thank you. This profile has been reported and blocked. Our moderation team will review this report and take action within 24 hours.'
+        blockError
+          ? 'Your report was submitted for review. Please also tap Block User to hide this profile immediately.'
+          : 'Thank you. This profile has been reported and blocked. Our moderation team will review this report and take action within 24 hours.',
       );
       handleBack();
     } catch (err: any) {
@@ -452,16 +468,6 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
       month: 'long',
       year: 'numeric',
     });
-  };
-
-  const formatSalary = (salary: number | null, currency: string) => {
-    if (!salary) return 'Not Specified';
-    const amount = Number(salary);
-    if (amount >= 100000) {
-      const lakhs = amount / 100000;
-      return `${currency} ${lakhs.toFixed(1)} Lakhs/yr`;
-    }
-    return `${currency} ${amount.toLocaleString()}/yr`;
   };
 
   if (loading) {
@@ -921,9 +927,11 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
             <Text style={styles.sectionHeader}>Contact Information</Text>
             <View style={styles.contactContainer}>
               <Text style={styles.contactDisclaimer}>
-                Authorized members of your bureau can see contact details below:
+                {interestStatus === 'accepted'
+                  ? 'Interest accepted — contact details are now visible:'
+                  : 'Contact details are revealed after your interest is accepted.'}
               </Text>
-              {profile.contact_person ? (
+              {interestStatus === 'accepted' && profile.contact_person ? (
                 <View style={styles.contactRow}>
                   <Text style={styles.contactRowLabel}>Contact:</Text>
                   <Text style={styles.contactRowValue}>{profile.contact_person}</Text>
@@ -932,16 +940,20 @@ export default function ProfileDetailScreen({ id: propId, onBack: propOnBack, on
               <View style={styles.contactRow}>
                 <Text style={styles.contactRowLabel}>Phone:</Text>
                 <Text style={styles.contactRowValue}>
-                  {maskPhoneNumber(profile.phone)}
+                  {interestStatus === 'accepted' && profile.phone
+                    ? profile.phone
+                    : maskPhoneNumber(profile.phone)}
                 </Text>
               </View>
               <View style={styles.contactRow}>
                 <Text style={styles.contactRowLabel}>Email:</Text>
                 <Text style={styles.contactRowValue}>
-                  {maskEmail(profile.email)}
+                  {interestStatus === 'accepted' && profile.email
+                    ? profile.email
+                    : maskEmail(profile.email)}
                 </Text>
               </View>
-              {profile.address ? (
+              {interestStatus === 'accepted' && profile.address ? (
                 <View style={[styles.contactRow, { alignItems: 'flex-start' }]}>
                   <Text style={styles.contactRowLabel}>Address:</Text>
                   <Text style={[styles.contactRowValue, { flex: 1 }]}>{profile.address}</Text>
@@ -1100,7 +1112,7 @@ const styles = StyleSheet.create({
   },
   carouselImage: {
     width: SCREEN_WIDTH,
-    height: 350,
+    height: 420,
   },
   placeholderImage: {
     alignItems: 'center',
@@ -1141,7 +1153,7 @@ const styles = StyleSheet.create({
   verifiedBadge: {
     position: 'absolute',
     top: 16,
-    right: 16,
+    left: 16,
     backgroundColor: 'rgba(46, 125, 50, 0.9)',
     paddingHorizontal: 12,
     paddingVertical: 6,

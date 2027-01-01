@@ -152,3 +152,32 @@ export async function getCachedSignedUrls(paths: (string | null | undefined)[]):
 
   return result;
 }
+
+/**
+ * Invalidates a single cached signed URL (call after photo delete/replace).
+ */
+export async function invalidatePhotoCache(path: string | null | undefined): Promise<void> {
+  if (!path) return;
+  memoryCache.delete(path);
+  try {
+    await AsyncStorage.removeItem(`${CACHE_PREFIX}${path}`);
+  } catch {
+    // non-fatal
+  }
+}
+
+/**
+ * Clears all cached signed photo URLs (call on signOut for shared-device privacy).
+ */
+export async function clearPhotoCache(): Promise<void> {
+  memoryCache.clear();
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const cacheKeys = keys.filter((k) => k.startsWith(CACHE_PREFIX));
+    if (cacheKeys.length > 0) {
+      await AsyncStorage.multiRemove(cacheKeys);
+    }
+  } catch {
+    // non-fatal
+  }
+}

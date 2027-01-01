@@ -198,12 +198,12 @@ export default function ChatDetailScreen({ peerProfileId: propPeerId, onBack: pr
     }
   }, [profile?.id, user?.id, peerProfileId]);
 
-  // Realtime Supabase WebSocket Listener
+  // Realtime Supabase WebSocket Listener (filtered per receiver & unique channel name)
   useEffect(() => {
     if (!profile?.id || !user?.id || !peerProfileId) return;
 
-    // Use a unique scoped channel name per conversation to eliminate cross-screen collisions
-    const channelName = `chat:${profile.id}:${peerProfileId}`;
+    const suffix = Math.random().toString(36).slice(2, 8);
+    const channelName = `chat:${profile.id}:${peerProfileId}:${suffix}`;
     const channel = supabase
       .channel(channelName)
       .on(
@@ -212,26 +212,40 @@ export default function ChatDetailScreen({ peerProfileId: propPeerId, onBack: pr
           event: '*',
           schema: 'public',
           table: 'messages',
+          filter: `receiver_profile_id=eq.${profile.id}`,
         },
         (payload: any) => {
           const newRow = payload.new;
-          // Check if this message belongs to this specific conversation
-          const isRelevant =
-            (newRow?.sender_profile_id === peerProfileId && newRow?.receiver_profile_id === profile.id) ||
-            (newRow?.sender_profile_id === profile.id && newRow?.receiver_profile_id === peerProfileId);
+          if (newRow?.sender_profile_id !== peerProfileId) return;
 
-          if (!isRelevant) return;
-
-          // If the update is merely our own read-receipt update, update state locally without re-fetching DB
-          if (payload.eventType === 'UPDATE' && newRow?.receiver_user_id === user.id && newRow?.is_read) {
+          if (payload.eventType === 'UPDATE' && newRow?.is_read) {
             setMessages((prev) =>
               prev.map((m) => (m.id === newRow.id ? { ...m, is_read: true, is_delivered: true } : m))
             );
             return;
           }
 
-          // For new incoming messages or peer read-receipts, reload conversation data
           loadConversationData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `sender_profile_id=eq.${profile.id}`,
+        },
+        (payload: any) => {
+          const newRow = payload.new;
+          if (newRow?.receiver_profile_id !== peerProfileId) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === newRow.id
+                ? { ...m, is_read: Boolean(newRow.is_read), is_delivered: Boolean(newRow.is_delivered) }
+                : m
+            )
+          );
         }
       )
       .subscribe();
@@ -268,7 +282,15 @@ export default function ChatDetailScreen({ peerProfileId: propPeerId, onBack: pr
         return;
       }
 
-      const targetUserId = peerProfile.user_id || peerProfileId;
+      if (!peerProfile.user_id) {
+        Alert.alert(
+          'Messaging Unavailable',
+          'Direct messaging is not active for this profile yet. Please contact the marriage bureau instead.',
+        );
+        return;
+      }
+
+      const targetUserId = peerProfile.user_id;
 
       // 1. Insert message
       const { data: inserted, error: insertError } = await supabase
@@ -338,16 +360,18 @@ export default function ChatDetailScreen({ peerProfileId: propPeerId, onBack: pr
         .maybeSingle();
 
       if (existingInt) {
-        await supabase
+        const { error: uErr } = await supabase
           .from('interests')
           .update({ status: 'accepted', updated_at: new Date().toISOString() })
           .eq('id', existingInt.id);
+        if (uErr) throw uErr;
       } else {
-        await supabase.from('interests').insert({
+        const { error: iErr } = await supabase.from('interests').insert({
           sender_profile_id: peerProfileId,
           receiver_profile_id: profile.id,
           status: 'accepted',
         });
+        if (iErr) throw iErr;
       }
 
       setInterestStatus('accepted');
@@ -433,7 +457,7 @@ export default function ChatDetailScreen({ peerProfileId: propPeerId, onBack: pr
       {/* Message List */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
       >
         {loading ? (

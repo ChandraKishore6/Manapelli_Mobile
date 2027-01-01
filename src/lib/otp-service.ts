@@ -154,6 +154,9 @@ export async function resetPasswordWithOtp(
   if (!newPassword || newPassword.length < 6) {
     return { success: false, error: 'Password must be at least 6 characters.' };
   }
+  if (newPassword.length > 72) {
+    return { success: false, error: 'Password must be 72 characters or fewer.' };
+  }
 
   const { data, error } = await invokePublicAction<any>({
     action: 'reset_password_with_otp',

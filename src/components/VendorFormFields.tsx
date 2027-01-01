@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -184,6 +185,7 @@ interface VendorFormFieldsProps {
   onChange: (next: VendorFormState) => void;
   showCategoryPicker?: boolean;
   showEmailInput?: boolean;
+  onUploadingChange?: (uploading: boolean) => void;
   uploadAuth:
     | { mode: 'registration'; email: string; verifiedToken: string }
     | { mode: 'session'; token: string }
@@ -195,12 +197,24 @@ export function VendorFormFields({
   onChange,
   showCategoryPicker = true,
   showEmailInput = false,
+  onUploadingChange,
   uploadAuth,
 }: VendorFormFieldsProps) {
   const [uploading, setUploading] = useState(false);
+  const latestValueRef = useRef<VendorFormState>(value);
+  useEffect(() => {
+    latestValueRef.current = value;
+  }, [value]);
+
+  const setUploadingState = (flag: boolean) => {
+    setUploading(flag);
+    onUploadingChange?.(flag);
+  };
 
   const patch = (partial: Partial<VendorFormState>) => {
-    onChange({ ...value, ...partial });
+    const next = { ...latestValueRef.current, ...partial };
+    latestValueRef.current = next;
+    onChange(next);
   };
 
   const catConfig = VENDOR_CATEGORIES[value.category] || VENDOR_CATEGORIES.photographer;
@@ -244,54 +258,84 @@ export function VendorFormFields({
   };
 
   const handlePickPhotos = async () => {
-    const remaining = MAX_VENDOR_IMAGES - value.images.length;
+    const remaining = MAX_VENDOR_IMAGES - latestValueRef.current.images.length;
     if (remaining <= 0) {
       Alert.alert('Limit Reached', `You can upload up to ${MAX_VENDOR_IMAGES} portfolio photos.`);
       return;
     }
 
-    if (Platform.OS === 'ios') {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert('Permission Needed', 'Please allow photo library access to upload portfolio images.');
-        return;
+    let result: ImagePicker.ImagePickerResult;
+    try {
+      if (Platform.OS === 'ios') {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert(
+            'Permission Needed',
+            'Please allow photo library access to upload portfolio images.',
+            perm.canAskAgain
+              ? [{ text: 'OK' }]
+              : [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) },
+                ],
+          );
+          return;
+        }
       }
-    }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsMultipleSelection: true,
-      selectionLimit: Math.min(remaining, 5),
-      quality: 0.72,
-    });
+      result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: Math.min(remaining, 5),
+        quality: 0.72,
+      });
+    } catch {
+      Alert.alert('Picker Error', 'Could not open photo library. Please try again.');
+      return;
+    }
 
     if (result.canceled || !result.assets?.length) return;
 
-    setUploading(true);
-    const nextImages = [...value.images];
+    setUploadingState(true);
+    const uploaded: VendorImageItem[] = [];
     let failedCount = 0;
+    let lastError = '';
 
-    for (const asset of result.assets.slice(0, remaining)) {
-      const up = await uploadVendorImageViaEdge(asset.uri, uploadAuth);
-      if (up.success && up.image) {
-        nextImages.push({
-          ...up.image,
-          is_cover: nextImages.length === 0,
-          sort_order: nextImages.length,
-        });
-      } else {
-        failedCount += 1;
-        console.warn('Vendor image upload error:', up.error);
+    try {
+      for (const asset of result.assets.slice(0, remaining)) {
+        const up = await uploadVendorImageViaEdge(asset.uri, uploadAuth);
+        if (up.success && up.image) {
+          uploaded.push(up.image);
+        } else {
+          failedCount += 1;
+          lastError = up.error || '';
+          console.warn('Vendor image upload error:', up.error);
+        }
       }
-    }
 
-    patch({ images: nextImages });
-    setUploading(false);
+      if (uploaded.length > 0) {
+        const currentImages = latestValueRef.current.images;
+        const merged = [...currentImages];
+        for (const img of uploaded) {
+          if (merged.length >= MAX_VENDOR_IMAGES) break;
+          merged.push({
+            ...img,
+            is_cover: merged.length === 0,
+            sort_order: merged.length,
+          });
+        }
+        patch({ images: merged });
+      }
+    } finally {
+      setUploadingState(false);
+    }
 
     if (failedCount > 0) {
       Alert.alert(
         'Upload Notice',
-        `${failedCount} photo(s) could not be uploaded. Please ensure each photo is JPEG/PNG/WebP under 6MB.`,
+        lastError
+          ? `${failedCount} photo(s) failed: ${lastError}`
+          : `${failedCount} photo(s) could not be uploaded. Please ensure each photo is JPEG/PNG/WebP under 6MB.`,
       );
     }
   };
@@ -324,7 +368,13 @@ export function VendorFormFields({
                   style={[styles.catChip, active && styles.catChipActive]}
                   onPress={() => {
                     if (value.category !== cat.key) {
-                      patch({ category: cat.key, specialties: [] });
+                      const prevDetails = { ...latestValueRef.current.details };
+                      if (cat.key !== 'makeup_artist') {
+                        delete prevDetails.brands_used;
+                        delete prevDetails.paid_trial;
+                        delete prevDetails.travels_to_venue;
+                      }
+                      patch({ category: cat.key, specialties: [], details: prevDetails });
                     }
                   }}
                   activeOpacity={0.8}

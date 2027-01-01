@@ -48,6 +48,8 @@ export default function VendorPortalScreen({ token = '', onSignedOut }: VendorPo
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [vendor, setVendor] = useState<(VendorRecord & { rejection_reason?: string | null }) | null>(null);
   const [inquiries, setInquiries] = useState<VendorInquiryRecord[]>([]);
   const [form, setForm] = useState<VendorFormState>(EMPTY_VENDOR_FORM);
@@ -61,13 +63,18 @@ export default function VendorPortalScreen({ token = '', onSignedOut }: VendorPo
       }
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+      setLoadError(null);
       const res = await getVendorSessionProfile(token);
       if (!res.success || !res.data?.vendor) {
         setLoading(false);
         setRefreshing(false);
-        await clearVendorToken();
-        Alert.alert('Session Expired', res.error || 'Please sign in again.');
-        onSignedOut?.();
+        if (res.status === 401) {
+          await clearVendorToken();
+          Alert.alert('Session Expired', res.error || 'Please sign in again.');
+          onSignedOut?.();
+          return;
+        }
+        setLoadError(res.error || 'Could not load vendor portal. Please check your connection and try again.');
         return;
       }
       setVendor(res.data.vendor);
@@ -84,6 +91,10 @@ export default function VendorPortalScreen({ token = '', onSignedOut }: VendorPo
   }, [loadPortal]);
 
   const handleSave = async () => {
+    if (uploadingPhotos) {
+      Alert.alert('Upload in Progress', 'Please wait for portfolio photos to finish uploading.');
+      return;
+    }
     if (form.business_name.trim().length < 2 || form.owner_name.trim().length < 2 || form.city.trim().length < 2) {
       Alert.alert('Required Fields', 'Business name, owner name, and primary city are required.');
       return;
@@ -97,6 +108,12 @@ export default function VendorPortalScreen({ token = '', onSignedOut }: VendorPo
     const res = await updateMyVendorProfile(token, formStateToVendorPayload(form));
     setSaving(false);
     if (!res.success) {
+      if (res.status === 401) {
+        await clearVendorToken();
+        Alert.alert('Session Expired', res.error || 'Please sign in again.');
+        onSignedOut?.();
+        return;
+      }
       Alert.alert('Save Failed', res.error || 'Could not save listing changes.');
       return;
     }
@@ -110,16 +127,31 @@ export default function VendorPortalScreen({ token = '', onSignedOut }: VendorPo
   ) => {
     const res = await updateMyVendorInquiryStatus(token, inquiryId, status);
     if (!res.success) {
+      if (res.status === 401) {
+        await clearVendorToken();
+        Alert.alert('Session Expired', res.error || 'Please sign in again.');
+        onSignedOut?.();
+        return;
+      }
       Alert.alert('Update Failed', res.error || 'Could not update status.');
       return;
     }
     setInquiries((prev) => prev.map((inq) => (inq.id === inquiryId ? { ...inq, status } : inq)));
   };
 
-  const handleSignOut = async () => {
-    await logoutVendor(token);
-    await clearVendorToken();
-    onSignedOut?.();
+  const handleSignOut = () => {
+    Alert.alert('Sign Out', 'Are you sure you want to sign out of the Vendor Portal?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign Out',
+        style: 'destructive',
+        onPress: async () => {
+          await logoutVendor(token).catch(() => {});
+          await clearVendorToken().catch(() => {});
+          onSignedOut?.();
+        },
+      },
+    ]);
   };
 
   const catMeta = vendor ? getVendorCategoryMeta(vendor.category) : null;
@@ -183,6 +215,15 @@ export default function VendorPortalScreen({ token = '', onSignedOut }: VendorPo
       {loading ? (
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color="#8B1E3F" />
+        </View>
+      ) : loadError && !vendor ? (
+        <View style={[styles.centerBox, { padding: 24, gap: 12 }]}>
+          <Text style={{ fontSize: 15, color: '#2D1A1E', fontWeight: '700', textAlign: 'center' }}>
+            {loadError}
+          </Text>
+          <TouchableOpacity style={[styles.primaryBtn, { paddingHorizontal: 24 }]} onPress={() => loadPortal(false)}>
+            <Text style={styles.primaryBtnText}>Retry</Text>
+          </TouchableOpacity>
         </View>
       ) : tab === 'leads' ? (
         <ScrollView
@@ -289,17 +330,20 @@ export default function VendorPortalScreen({ token = '', onSignedOut }: VendorPo
                 value={form}
                 onChange={setForm}
                 showCategoryPicker={false}
+                onUploadingChange={setUploadingPhotos}
                 uploadAuth={{ mode: 'session', token }}
               />
               <TouchableOpacity
-                style={[styles.primaryBtn, saving && { opacity: 0.7 }]}
+                style={[styles.primaryBtn, (saving || uploadingPhotos) && { opacity: 0.7 }]}
                 onPress={handleSave}
-                disabled={saving}
+                disabled={saving || uploadingPhotos}
               >
                 {saving ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.primaryBtnText}>Save Changes</Text>
+                  <Text style={styles.primaryBtnText}>
+                    {uploadingPhotos ? 'Uploading Photos...' : 'Save Changes'}
+                  </Text>
                 )}
               </TouchableOpacity>
             </View>

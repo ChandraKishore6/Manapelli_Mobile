@@ -23,6 +23,7 @@ import { supabase } from '../lib/supabase';
 import { SupportModal } from '../components/support-modal';
 import { CityAutocompleteInput } from '../components/CityAutocompleteInput';
 import { ExtendedBiodataEditor, RichSiblingsEditor } from '../components/BiodataFormComponents';
+import { invalidatePhotoCache } from '../lib/photoCache';
 import { HEIGHT_OPTIONS, POPULAR_CURRENCIES, formatSalary, getCurrencySymbol } from '../lib/formatters';
 import { uploadImageToBucket } from '../lib/image-upload';
 import {
@@ -104,9 +105,13 @@ export default function MyProfileScreen({
           .storage
           .from('profile-images')
           .createSignedUrl(profile.cover_image_path, 3600);
-        if (data) {
+        if (data?.signedUrl) {
           setSignedCoverUrl(data.signedUrl);
+        } else {
+          setSignedCoverUrl(null);
         }
+      } else {
+        setSignedCoverUrl(null);
       }
     };
     fetchSignedCover();
@@ -147,6 +152,7 @@ export default function MyProfileScreen({
       const cleanSiblings = siblings.filter(
         (s) => s.name?.trim() || s.occupation?.trim() || s.gender || s.relation,
       );
+      const cleanSalaryNum = salary ? Number(salary.replace(/[^0-9.]/g, '')) : NaN;
       const { error } = await supabase
         .from('profiles')
         .update({
@@ -155,7 +161,7 @@ export default function MyProfileScreen({
           current_place: currentPlace.trim() || null,
           native_place: nativePlace.trim() || null,
           occupation: occupation.trim() || null,
-          salary: salary ? Number(salary) : null,
+          salary: Number.isFinite(cleanSalaryNum) && cleanSalaryNum > 0 ? cleanSalaryNum : null,
           salary_currency: salaryCurrency || 'INR',
           height: height || null,
           father_name: fatherName.trim() || null,
@@ -282,10 +288,13 @@ export default function MyProfileScreen({
 
       const mergedImages = allPaths.map((path, idx) => {
         const existing = data?.find((d: any) => d.storage_path === path);
+        const isCover = rawProf?.cover_image_path
+          ? path === rawProf.cover_image_path
+          : Boolean(existing?.is_cover) || (!data?.some((d: any) => d.is_cover) && idx === 0);
         return {
-          id: existing?.id || `img-${idx}`,
+          id: existing?.id || `legacy:${path}`,
           storage_path: path,
-          is_cover: idx === 0 || existing?.is_cover || false,
+          is_cover: isCover,
           sort_order: existing?.sort_order ?? idx,
           signedUrl: urlMap.get(path) || null,
         };
@@ -305,10 +314,16 @@ export default function MyProfileScreen({
       Alert.alert('Limit Reached', 'Maximum 5 photos allowed per profile');
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.8,
-    });
+    let result: ImagePicker.ImagePickerResult;
+    try {
+      result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+      });
+    } catch {
+      Alert.alert('Picker Error', 'Could not open photo library.');
+      return;
+    }
     if (result.canceled || !result.assets || result.assets.length === 0) return;
 
     setUploadingPhoto(true);
@@ -358,9 +373,24 @@ export default function MyProfileScreen({
   const handleSetCover = async (imgId: string, path: string) => {
     if (!profile) return;
     try {
-      await supabase.from('profile_images').update({ is_cover: false }).eq('profile_id', profile.id);
-      await supabase.from('profile_images').update({ is_cover: true }).eq('id', imgId);
-      await supabase.from('profiles').update({ cover_image_path: path }).eq('id', profile.id);
+      const { error: resetErr } = await supabase
+        .from('profile_images')
+        .update({ is_cover: false })
+        .eq('profile_id', profile.id);
+      if (resetErr) throw resetErr;
+      if (!imgId.startsWith('legacy:')) {
+        const { error: markErr } = await supabase
+          .from('profile_images')
+          .update({ is_cover: true })
+          .eq('id', imgId);
+        if (markErr) throw markErr;
+      }
+      const { error: profErr } = await supabase
+        .from('profiles')
+        .update({ cover_image_path: path })
+        .eq('id', profile.id);
+      if (profErr) throw profErr;
+      await invalidatePhotoCache(path);
       await refreshProfile();
       await fetchProfileImages();
     } catch (err: any) {
@@ -376,10 +406,31 @@ export default function MyProfileScreen({
         style: 'destructive',
         onPress: async () => {
           try {
+            if (!imgId.startsWith('legacy:')) {
+              const { error: delErr } = await supabase.from('profile_images').delete().eq('id', imgId);
+              if (delErr) throw delErr;
+            }
             await supabase.storage.from('profile-images').remove([path]);
-            await supabase.from('profile_images').delete().eq('id', imgId);
+            await invalidatePhotoCache(path);
             if (wasCover) {
-              await supabase.from('profiles').update({ cover_image_path: null }).eq('id', profile!.id);
+              const nextPhoto = profileImages.find((img) => img.storage_path !== path);
+              if (nextPhoto) {
+                if (!nextPhoto.id.startsWith('legacy:')) {
+                  await supabase
+                    .from('profile_images')
+                    .update({ is_cover: true })
+                    .eq('id', nextPhoto.id);
+                }
+                await supabase
+                  .from('profiles')
+                  .update({ cover_image_path: nextPhoto.storage_path })
+                  .eq('id', profile!.id);
+              } else {
+                await supabase
+                  .from('profiles')
+                  .update({ cover_image_path: null })
+                  .eq('id', profile!.id);
+              }
               await refreshProfile();
             }
             await fetchProfileImages();
@@ -413,15 +464,6 @@ export default function MyProfileScreen({
     });
   };
 
-  const formatSalary = (salary: number | null, currency: string) => {
-    if (!salary) return 'Not Specified';
-    const amount = Number(salary);
-    if (amount >= 100000) {
-      const lakhs = amount / 100000;
-      return `${currency} ${lakhs.toFixed(1)} Lakhs/yr`;
-    }
-    return `${currency} ${amount.toLocaleString()}/yr`;
-  };
 
   if (authLoading) {
     return (
@@ -450,7 +492,7 @@ export default function MyProfileScreen({
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.keyboardView}
       >
         <View style={styles.header}>
@@ -460,7 +502,10 @@ export default function MyProfileScreen({
           </View>
         </View>
 
-        <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}>
+        <ScrollView
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom + 30, 60) }]}
+          keyboardShouldPersistTaps="handled"
+        >
           {/* Profile Card Header */}
           <View style={styles.profileHeaderCard}>
             <View style={styles.avatarContainer}>
@@ -1007,7 +1052,7 @@ export default function MyProfileScreen({
               <TouchableOpacity style={styles.deleteAccountBtn} onPress={handleDeleteAccount}>
                 <Text style={styles.deleteAccountBtnText}>Delete Matrimony Account</Text>
               </TouchableOpacity>
-              <Text style={styles.versionText}>ManaPelli Matrimony v1.0.0</Text>
+              <Text style={styles.versionText}>ManaPelli Matrimony v1.0.8</Text>
             </View>
           )}
         </ScrollView>

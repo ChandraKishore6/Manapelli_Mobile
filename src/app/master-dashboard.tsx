@@ -1970,12 +1970,9 @@ function MasterDashboardInner() {
                     <Text style={styles.bureauBadgeText}>
                       🏢 {bureau ? bureau.name : 'Unknown Bureau'}
                     </Text>
-                    {item.status === 'approved' && item.last_password && (
+                    {item.status === 'approved' && (
                       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-                        <Text style={{ fontSize: 10, color: '#2E7D32', fontWeight: '600' }}>🔑 </Text>
-                        <View style={{ backgroundColor: '#E8F5E9', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
-                          <Text style={{ fontSize: 11, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', color: '#1B5E20', fontWeight: '600' }}>{item.last_password}</Text>
-                        </View>
+                        <Text style={{ fontSize: 10, color: '#2E7D32', fontWeight: '600' }}>🔒 Active Login</Text>
                       </View>
                     )}
                   </View>
@@ -2130,11 +2127,11 @@ function MasterDashboardInner() {
       )}
 
       {/* Bureau Detail / Edit Modal */}
-      {selectedBureau && (
+      {selectedBureau && !isApproveVisible && (
         <Modal
           animationType="slide"
           transparent={true}
-          visible={!!selectedBureau}
+          visible={!!selectedBureau && !isApproveVisible}
           onRequestClose={() => setSelectedBureau(null)}
         >
           <View style={styles.modalOverlay}>
@@ -2433,11 +2430,11 @@ function MasterDashboardInner() {
       </Modal>
 
       {/* Profile Detail / Edit Modal (Global Member Management) */}
-      {selectedProfile && (
+      {selectedProfile && !isApproveProfVisible && (
         <Modal
           animationType="slide"
           transparent={true}
-          visible={!!selectedProfile}
+          visible={!!selectedProfile && !isApproveProfVisible}
           onRequestClose={() => setSelectedProfile(null)}
         >
           <View style={styles.modalOverlay}>
