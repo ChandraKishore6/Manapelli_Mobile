@@ -220,6 +220,61 @@ export async function checkLoginAccountStatus(
   return data?.notice || null;
 }
 
+export async function updatePendingProfileExtended(
+  profileId: string,
+  email: string,
+  fields: Record<string, unknown>,
+): Promise<{ success: boolean; error?: string }> {
+  const { data, error } = await invokePublicAction<{ success: boolean; error?: string }>({
+    action: 'update_pending_profile_extended',
+    profileId,
+    email: email.trim().toLowerCase(),
+    fields,
+  });
+  if (error || !data?.success) {
+    return { success: false, error: error || data?.error || 'Failed to save extended fields' };
+  }
+  return { success: true };
+}
+
+export async function setPendingBureauAllCommunities(
+  bureauId: string,
+  email: string,
+): Promise<{ success: boolean; error?: string }> {
+  const { data, error } = await invokePublicAction<{ success: boolean; error?: string }>({
+    action: 'set_pending_bureau_all_communities',
+    bureauId,
+    email: email.trim().toLowerCase(),
+  });
+  if (error || !data?.success) {
+    return { success: false, error: error || data?.error || 'Failed to set communities flag' };
+  }
+  return { success: true };
+}
+
+export type PublicProposalData = {
+  id: string;
+  full_name: string;
+  age: number | null;
+  gender: string;
+  occupation: string | null;
+  current_place: string | null;
+  community: string | null;
+  bureau_name: string;
+  signed_cover_url: string | null;
+};
+
+export async function getPublicProposal(profileId: string): Promise<PublicProposalData | null> {
+  const { data } = await invokePublicAction<{
+    success: boolean;
+    proposal?: PublicProposalData | null;
+  }>({
+    action: 'get_public_proposal',
+    profileId,
+  });
+  return data?.proposal || null;
+}
+
 export function notifyNewProfileAlert(profileId: string): void {
   invokePublicAction({
     action: 'notify_new_profile',

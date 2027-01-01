@@ -413,6 +413,17 @@ export default function MasterDashboard() {
         console.error('Failed to link communities:', linksError.message);
       }
 
+      // If created as approved with a password, activate the bureau admin Auth account & send approval email
+      if (bureauId && newBurStatus === 'approved' && newBurPassword && newBurPassword.trim().length >= 6) {
+        const approveRes = await approveBureauViaEdge(bureauId, newBurPassword.trim());
+        if (!approveRes.success) {
+          Alert.alert(
+            'Bureau Created (Auth Warning)',
+            approveRes.error || 'Bureau saved, but admin login activation failed.',
+          );
+        }
+      }
+
       Alert.alert('Success', 'Bureau created successfully');
       // Reset Fields
       setNewBurName('');
@@ -444,27 +455,40 @@ export default function MasterDashboard() {
 
     setCreatingMember(true);
     try {
-      const { error } = await supabase.from('profiles').insert({
-        bureau_id: newMemBurId,
-        community_id: newMemCommId || null,
-        full_name: newMemName,
-        dob: newMemDob,
-        gender: newMemGender,
-        email: newMemEmail,
-        phone: newMemPhone || null,
-        last_password: newMemPassword,
-        community: newMemCommName,
-        current_place: newMemCurrent || 'Not specified',
-        native_place: newMemNative || null,
-        occupation: newMemOcc || null,
-        salary: newMemSalary ? Number(newMemSalary) : null,
-        partner_preferences: newMemPref || null,
-        status: newMemStatus,
-      });
+      const { data: createdProf, error } = await supabase
+        .from('profiles')
+        .insert({
+          bureau_id: newMemBurId,
+          community_id: newMemCommId || null,
+          full_name: newMemName,
+          dob: newMemDob,
+          gender: newMemGender,
+          email: newMemEmail,
+          phone: newMemPhone || null,
+          last_password: newMemPassword,
+          community: newMemCommName,
+          current_place: newMemCurrent || 'Not specified',
+          native_place: newMemNative || null,
+          occupation: newMemOcc || null,
+          salary: newMemSalary ? Number(newMemSalary) : null,
+          partner_preferences: newMemPref || null,
+          status: newMemStatus === 'approved' ? 'pending' : newMemStatus,
+        })
+        .select('id')
+        .single();
 
       if (error) {
         Alert.alert('Failed to Create Profile', error.message);
       } else {
+        if (createdProf?.id && newMemStatus === 'approved') {
+          const approveRes = await approveProfileViaEdge(createdProf.id, newMemPassword.trim());
+          if (!approveRes.success) {
+            Alert.alert(
+              'Profile Created (Activation Pending)',
+              approveRes.error || 'Member was saved, but activating login credentials failed.',
+            );
+          }
+        }
         Alert.alert('Success', 'Member profile created successfully');
         // Reset Fields
         setNewMemName('');

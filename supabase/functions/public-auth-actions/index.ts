@@ -791,6 +791,162 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ success: true, notice: null });
       }
 
+      case "update_pending_profile_extended": {
+        const profileId = String(body?.profileId ?? "").trim();
+        const email = String(body?.email ?? "").trim().toLowerCase();
+        const fields = (body?.fields ?? {}) as Record<string, unknown>;
+        if (!profileId) {
+          return jsonResponse({ success: false, error: "Missing profileId" }, 400);
+        }
+
+        const { data: existing } = await supabaseAdmin
+          .from("profiles")
+          .select("id, status, user_id, email, created_at")
+          .eq("id", profileId)
+          .maybeSingle();
+
+        if (!existing) {
+          return jsonResponse({ success: false, error: "Profile not found" }, 404);
+        }
+        // Strict guard: only newly created, unlinked, pending registrations can update extended fields
+        const ageMs = Date.now() - new Date(existing.created_at).getTime();
+        const emailMatches =
+          !existing.email || (email && existing.email.trim().toLowerCase() === email);
+        if (existing.status !== "pending" || existing.user_id || ageMs > 15 * 60 * 1000 || !emailMatches) {
+          return jsonResponse({ success: false, error: "Not permitted for this profile" }, 403);
+        }
+
+        const allowedKeys = new Set([
+          "allow_cross_bureau",
+          "community_other",
+          "height",
+          "salary_currency",
+          "father_name",
+          "father_occupation",
+          "mother_name",
+          "mother_occupation",
+          "siblings_count",
+          "siblings",
+          "education",
+          "college",
+          "employer",
+          "time_of_birth",
+          "place_of_birth",
+          "marital_status",
+          "complexion",
+          "blood_group",
+          "diet",
+          "languages",
+          "about_me",
+          "religion",
+          "gotra",
+          "rashi",
+          "nakshatra",
+          "manglik",
+          "brothers",
+          "sisters",
+          "family_values",
+          "family_status",
+          "contact_person",
+          "address",
+        ]);
+
+        const updatePayload: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(fields)) {
+          if (allowedKeys.has(k)) updatePayload[k] = v;
+        }
+        if (Object.keys(updatePayload).length === 0) {
+          return jsonResponse({ success: true });
+        }
+        updatePayload.updated_at = new Date().toISOString();
+
+        const { error: uErr } = await supabaseAdmin
+          .from("profiles")
+          .update(updatePayload)
+          .eq("id", profileId);
+
+        if (uErr) return jsonResponse({ success: false, error: uErr.message });
+        return jsonResponse({ success: true });
+      }
+
+      case "set_pending_bureau_all_communities": {
+        const bureauId = String(body?.bureauId ?? "").trim();
+        const email = String(body?.email ?? "").trim().toLowerCase();
+        if (!bureauId) {
+          return jsonResponse({ success: false, error: "Missing bureauId" }, 400);
+        }
+
+        const { data: existing } = await supabaseAdmin
+          .from("bureaus")
+          .select("id, status, admin_user_id, contact_email, pending_admin_email, created_at")
+          .eq("id", bureauId)
+          .maybeSingle();
+
+        if (!existing) {
+          return jsonResponse({ success: false, error: "Bureau not found" }, 404);
+        }
+        const ageMs = Date.now() - new Date(existing.created_at).getTime();
+        const storedEmail = (existing.pending_admin_email || existing.contact_email || "")
+          .trim()
+          .toLowerCase();
+        const emailMatches = !storedEmail || (email && storedEmail === email);
+        if (existing.status !== "pending" || existing.admin_user_id || ageMs > 15 * 60 * 1000 || !emailMatches) {
+          return jsonResponse({ success: false, error: "Not permitted for this bureau" }, 403);
+        }
+
+        const { error: uErr } = await supabaseAdmin
+          .from("bureaus")
+          .update({ serves_all_communities: true })
+          .eq("id", bureauId);
+        if (uErr) return jsonResponse({ success: false, error: uErr.message });
+        return jsonResponse({ success: true });
+      }
+
+      case "get_public_proposal": {
+        const profileId = String(body?.profileId ?? "").trim();
+        if (!profileId) {
+          return jsonResponse({ success: false, error: "Missing profileId" }, 400);
+        }
+        const { data: profile } = await supabaseAdmin
+          .from("profiles")
+          .select(
+            "id, full_name, dob, gender, community, occupation, current_place, native_place, cover_image_path, status, bureaus(name)",
+          )
+          .eq("id", profileId)
+          .eq("status", "approved")
+          .maybeSingle();
+
+        if (!profile) {
+          return jsonResponse({ success: true, proposal: null });
+        }
+
+        const age = profile.dob
+          ? Math.floor((Date.now() - new Date(profile.dob).getTime()) / (365.25 * 24 * 3600 * 1000))
+          : null;
+        let signedCoverUrl: string | null = null;
+        if (profile.cover_image_path) {
+          const { data: signed } = await supabaseAdmin.storage
+            .from("profile-images")
+            .createSignedUrl(profile.cover_image_path, 3600);
+          signedCoverUrl = signed?.signedUrl ?? null;
+        }
+
+        return jsonResponse({
+          success: true,
+          proposal: {
+            id: profile.id,
+            full_name: profile.full_name,
+            age,
+            gender: profile.gender,
+            community: profile.community,
+            occupation: profile.occupation,
+            current_place: profile.current_place || profile.native_place,
+            bureau_name: (profile.bureaus as { name?: string } | null)?.name || "ManaPelli Bureau",
+            signed_cover_url: signedCoverUrl,
+          },
+        });
+      }
+
       case "check_duplicate_phone": {
         const normalized = normalizePhoneNumber(String(body?.phone ?? ""));
         if (!normalized || normalized.length < 7) {

@@ -11,68 +11,48 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { supabase } from '../../lib/supabase';
+import { getPublicProposal, type PublicProposalData } from '../../lib/otp-service';
 
-interface PublicProposal {
-  id: string;
-  full_name: string;
-  age: number | null;
-  gender: string;
-  occupation: string | null;
-  current_place: string | null;
-  community: string | null;
-  bureau_name: string;
-  signed_cover_url: string | null;
+type PublicProposal = PublicProposalData;
+
+interface PublicProposalScreenProps {
+  proposalId?: string;
+  onBack?: () => void;
+  onSignIn?: () => void;
+  onViewFullProfile?: (profileId: string) => void;
 }
 
-export default function PublicProposalScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+export default function PublicProposalScreen({
+  proposalId: propId,
+  onBack,
+  onSignIn,
+  onViewFullProfile,
+}: PublicProposalScreenProps = {}) {
+  const params = useLocalSearchParams<{ id: string }>();
+  const id = propId || params.id;
   const router = useRouter();
   const [proposal, setProposal] = useState<PublicProposal | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const handleBack = onBack || (() => router.back());
+  const handleSignIn = onSignIn || (() => router.push('/login'));
+  const handleViewFull = (pid: string) =>
+    onViewFullProfile ? onViewFullProfile(pid) : router.push(`/profile/${pid}`);
+
   useEffect(() => {
     const fetchProposal = async () => {
-      if (!id) return;
+      if (!id) {
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       try {
-        const { data: profile, error } = await supabase
-          .from('profiles')
-          .select('id, full_name, dob, gender, community, occupation, current_place, native_place, cover_image_path, status, bureaus(name)')
-          .eq('id', id)
-          .maybeSingle();
-
-        if (error || !profile || profile.status !== 'approved') {
-          setProposal(null);
-        } else {
-          const age = profile.dob
-            ? Math.floor((Date.now() - new Date(profile.dob).getTime()) / (365.25 * 24 * 3600 * 1000))
-            : null;
-
-          let signedUrl: string | null = null;
-          if (profile.cover_image_path) {
-            const { data: signed } = await supabase.storage
-              .from('profile-images')
-              .createSignedUrl(profile.cover_image_path, 3600);
-            signedUrl = signed?.signedUrl || null;
-          }
-
-          const bureauName = (profile.bureaus as any)?.name || 'ManaPelli Bureau';
-
-          setProposal({
-            id: profile.id,
-            full_name: profile.full_name,
-            age,
-            gender: profile.gender,
-            community: profile.community,
-            occupation: profile.occupation,
-            current_place: profile.current_place || profile.native_place,
-            bureau_name: bureauName,
-            signed_cover_url: signedUrl,
-          });
-        }
+        // Fetch safely via Edge Function so logged-out deep links work despite profiles RLS
+        const data = await getPublicProposal(id);
+        setProposal(data);
       } catch (err) {
         console.error(err);
+        setProposal(null);
       } finally {
         setLoading(false);
       }
@@ -94,7 +74,7 @@ export default function PublicProposalScreen() {
         <View style={styles.centerContainer}>
           <Text style={styles.notFoundTitle}>Proposal Not Found</Text>
           <Text style={styles.notFoundSub}>This matrimonial proposal link may have expired or is no longer active.</Text>
-          <TouchableOpacity style={styles.primaryBtn} onPress={() => router.push('/')}>
+          <TouchableOpacity style={styles.primaryBtn} onPress={handleBack}>
             <Text style={styles.primaryBtnText}>Go to Home</Text>
           </TouchableOpacity>
         </View>
@@ -107,11 +87,11 @@ export default function PublicProposalScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Top Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity onPress={handleBack}>
             <Text style={styles.backText}>← Back</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Matrimonial Proposal</Text>
-          <TouchableOpacity onPress={() => router.push('/login')}>
+          <TouchableOpacity onPress={handleSignIn}>
             <Text style={styles.loginText}>Sign In</Text>
           </TouchableOpacity>
         </View>
@@ -162,7 +142,7 @@ export default function PublicProposalScreen() {
               )}
             </View>
 
-            <TouchableOpacity style={styles.viewFullBtn} onPress={() => router.push(`/profile/${proposal.id}`)}>
+            <TouchableOpacity style={styles.viewFullBtn} onPress={() => handleViewFull(proposal.id)}>
               <Text style={styles.viewFullBtnText}>View Full Profile & Photos →</Text>
             </TouchableOpacity>
           </View>

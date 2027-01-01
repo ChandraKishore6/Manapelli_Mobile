@@ -27,11 +27,31 @@ interface PublicBureau {
   communities?: string[];
 }
 
-export default function PublicBureauScreen() {
-  const { slug } = useLocalSearchParams<{ slug: string }>();
+interface PublicBureauScreenProps {
+  bureauSlug?: string;
+  onBack?: () => void;
+  onRegister?: (bureau: PublicBureau) => void;
+}
+
+export default function PublicBureauScreen({
+  bureauSlug: propSlug,
+  onBack,
+  onRegister,
+}: PublicBureauScreenProps = {}) {
+  const params = useLocalSearchParams<{ slug: string }>();
+  const slug = propSlug || params.slug;
   const router = useRouter();
   const [bureau, setBureau] = useState<PublicBureau | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const handleBack = onBack || (() => router.back());
+  const handleRegister = (b: PublicBureau) => {
+    if (onRegister) {
+      onRegister(b);
+    } else {
+      router.push({ pathname: '/register-profile', params: { bureau: b.slug } });
+    }
+  };
 
   useEffect(() => {
     const fetchBureau = async () => {
@@ -69,7 +89,7 @@ export default function PublicBureauScreen() {
         <View style={styles.centerContainer}>
           <Text style={styles.notFoundTitle}>Bureau Not Found</Text>
           <Text style={styles.notFoundSub}>The requested bureau page does not exist.</Text>
-          <TouchableOpacity style={styles.primaryBtn} onPress={() => router.push('/')}>
+          <TouchableOpacity style={styles.primaryBtn} onPress={handleBack}>
             <Text style={styles.primaryBtnText}>Go to Home</Text>
           </TouchableOpacity>
         </View>
@@ -81,7 +101,7 @@ export default function PublicBureauScreen() {
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Header Bar */}
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity style={styles.backBtn} onPress={handleBack}>
           <Text style={styles.backBtnText}>← Back</Text>
         </TouchableOpacity>
 
@@ -118,7 +138,7 @@ export default function PublicBureauScreen() {
 
           <TouchableOpacity
             style={styles.registerBtn}
-            onPress={() => router.push({ pathname: '/register-profile', params: { bureau: bureau.slug } })}
+            onPress={() => handleRegister(bureau)}
           >
             <Text style={styles.registerBtnText}>Join & Submit Profile to {bureau.name}</Text>
           </TouchableOpacity>

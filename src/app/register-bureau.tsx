@@ -17,7 +17,7 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
-import { notifyCommunityRequestAlert } from '../lib/otp-service';
+import { notifyCommunityRequestAlert, setPendingBureauAllCommunities } from '../lib/otp-service';
 import { uploadImageToBucket } from '../lib/image-upload';
 
 interface Community {
@@ -194,10 +194,10 @@ export default function RegisterBureauScreen({ onShowWelcome }: RegisterBureauPr
       );
 
       if (newBureauId && servesAllCommunities) {
-        await supabase
-          .from('bureaus')
-          .update({ serves_all_communities: true })
-          .eq('id', newBureauId);
+        const flagRes = await setPendingBureauAllCommunities(newBureauId, contactEmail);
+        if (!flagRes.success) {
+          console.warn('serves_all_communities update warning:', flagRes.error);
+        }
       }
 
       if (submitError) {

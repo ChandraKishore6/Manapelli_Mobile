@@ -24,6 +24,7 @@ import {
   notifyCommunityRequestAlert,
   notifyNewProfileAlert,
   sendRegistrationOtp,
+  updatePendingProfileExtended,
   verifyRegistrationOtp,
 } from '../lib/otp-service';
 import { uploadImageToBucket } from '../lib/image-upload';
@@ -477,27 +478,24 @@ export default function RegisterProfileScreen({
       if (submitError) {
         Alert.alert('Submission Failed', submitError.message);
       } else {
-        // Update extra candidate, family & currency fields on created profile
-        try {
-          await supabase
-            .from('profiles')
-            .update({
-              allow_cross_bureau: allowCrossBureau,
-              community_other: selectedCommunityName?.toLowerCase().includes('other')
-                ? communityOther.trim() || null
-                : null,
-              height: height || null,
-              salary_currency: salaryCurrency || 'INR',
-              father_name: fatherName || null,
-              father_occupation: fatherOccupation || null,
-              mother_name: motherName || null,
-              mother_occupation: motherOccupation || null,
-              siblings_count: Number(siblingsCount || 0),
-              siblings: siblings.filter((s) => s.name.trim() || s.occupation.trim()),
-            })
-            .eq('id', profileId);
-        } catch (updateErr) {
-          console.error('Error updating extended profile fields:', updateErr);
+        // Save extra candidate, family, currency & community_other fields securely via Edge Function
+        // (direct anon UPDATE on profiles is blocked by RLS)
+        const extRes = await updatePendingProfileExtended(profileId, email, {
+          allow_cross_bureau: allowCrossBureau,
+          community_other: selectedCommunityName?.toLowerCase().includes('other')
+            ? communityOther.trim() || null
+            : null,
+          height: height || null,
+          salary_currency: salaryCurrency || 'INR',
+          father_name: fatherName || null,
+          father_occupation: fatherOccupation || null,
+          mother_name: motherName || null,
+          mother_occupation: motherOccupation || null,
+          siblings_count: Number(siblingsCount || 0),
+          siblings: siblings.filter((s) => s.name.trim() || s.occupation.trim()),
+        });
+        if (!extRes.success) {
+          console.warn('Extended profile update warning:', extRes.error);
         }
 
         // Trigger instant Telegram admin alert asynchronously

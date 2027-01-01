@@ -1,7 +1,6 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Linking from 'expo-linking';
-import { useRouter } from 'expo-router';
 import { useColorScheme } from 'react-native';
 
 import { useEffect, useState } from 'react';
@@ -14,6 +13,8 @@ import WelcomeScreen from './welcome';
 import RegisterBureauScreen from './register-bureau';
 import BureauDashboard from './bureau-dashboard';
 import MasterDashboard from './master-dashboard';
+import PublicProposalScreen from './p/[id]';
+import PublicBureauScreen from './bureau/[slug]';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -40,13 +41,14 @@ function parseDeepLink(url: string | null):
 }
 
 function AppContent() {
-  const router = useRouter();
   const { session, loading, role } = useAuth();
   const [view, setView] = useState<'welcome' | 'login' | 'register_profile' | 'register_bureau'>('welcome');
   const [loginPortalType, setLoginPortalType] = useState<'user' | 'bureau_admin' | 'master_admin'>('user');
   const [preselectedCommunityId, setPreselectedCommunityId] = useState('');
   const [preselectedBureauId, setPreselectedBureauId] = useState('');
   const [pendingDeepLink, setPendingDeepLink] = useState<NavRoute | null>(null);
+  const [publicProposalId, setPublicProposalId] = useState<string | null>(null);
+  const [publicBureauSlug, setPublicBureauSlug] = useState<string | null>(null);
   const colorScheme = useColorScheme();
 
   useEffect(() => {
@@ -58,18 +60,23 @@ function AppContent() {
   }, [loading]);
 
   // Handle Universal Links & Android App Links (manapelli.in/p/:id, manapelli.in/b/:slug)
+  // Rendered directly inside AppContent because this layout does not mount <Slot /> / <Stack />.
   useEffect(() => {
     const handleUrl = (url: string | null) => {
       const target = parseDeepLink(url);
       if (!target) return;
       if (target.type === 'profile') {
         if (session && (!role || role.role === 'user')) {
+          setPublicProposalId(null);
+          setPublicBureauSlug(null);
           setPendingDeepLink({ screen: 'profile_detail', profileId: target.id });
         } else {
-          router.push(`/p/${target.id}` as any);
+          setPublicBureauSlug(null);
+          setPublicProposalId(target.id);
         }
       } else if (target.type === 'bureau') {
-        router.push(`/bureau/${target.slug}` as any);
+        setPublicProposalId(null);
+        setPublicBureauSlug(target.slug);
       }
     };
 
@@ -85,6 +92,49 @@ function AppContent() {
 
   if (loading) {
     return null;
+  }
+
+  // Deep-linked public screens work cleanly regardless of login state
+  if (publicProposalId) {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <PublicProposalScreen
+          proposalId={publicProposalId}
+          onBack={() => setPublicProposalId(null)}
+          onSignIn={() => {
+            setPublicProposalId(null);
+            setLoginPortalType('user');
+            setView('login');
+          }}
+          onViewFullProfile={(pid) => {
+            setPublicProposalId(null);
+            if (session && (!role || role.role === 'user')) {
+              setPendingDeepLink({ screen: 'profile_detail', profileId: pid });
+            } else {
+              setLoginPortalType('user');
+              setView('login');
+            }
+          }}
+        />
+      </ThemeProvider>
+    );
+  }
+
+  if (publicBureauSlug) {
+    return (
+      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <PublicBureauScreen
+          bureauSlug={publicBureauSlug}
+          onBack={() => setPublicBureauSlug(null)}
+          onRegister={(bureau) => {
+            setPublicBureauSlug(null);
+            setPreselectedCommunityId('');
+            setPreselectedBureauId(bureau.id || '');
+            setView('register_profile');
+          }}
+        />
+      </ThemeProvider>
+    );
   }
 
   // Define screen layout content based on authentication state and user role
